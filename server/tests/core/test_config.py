@@ -82,6 +82,117 @@ class TestSettingsValidation:
         error_str = str(exc_info.value)
         assert "32" in error_str and ("bytes" in error_str or "byte" in error_str)
 
+    def test_llm_call_timeouts_default_to_60_and_240_seconds(self) -> None:
+        settings = Settings(
+            database_url="postgresql+asyncpg://test:test@localhost:5432/test",
+            redis_url="redis://localhost:6379/0",
+            encryption_master_key=get_valid_secret(),
+        )
+
+        assert settings.llm_call_timeout_seconds == 60
+        assert settings.llm_long_call_timeout_seconds == 240
+
+    def test_the_long_llm_timeout_cannot_be_below_the_short_one(self) -> None:
+        with pytest.raises(ValidationError) as exc_info:
+            Settings(
+                database_url="postgresql+asyncpg://test:test@localhost:5432/test",
+                redis_url="redis://localhost:6379/0",
+                encryption_master_key=get_valid_secret(),
+                llm_call_timeout_seconds=120,
+                llm_long_call_timeout_seconds=90,
+            )
+
+        assert "llm_long_call_timeout_seconds" in str(exc_info.value)
+
+    def test_an_llm_timeout_below_ten_seconds_is_refused(self) -> None:
+        with pytest.raises(ValidationError):
+            Settings(
+                database_url="postgresql+asyncpg://test:test@localhost:5432/test",
+                redis_url="redis://localhost:6379/0",
+                encryption_master_key=get_valid_secret(),
+                llm_call_timeout_seconds=5,
+            )
+
+    @staticmethod
+    def _flag_settings(**overrides: object) -> Settings:
+        base: dict[str, object] = {
+            "database_url": "postgresql+asyncpg://test:test@localhost:5432/test",
+            "redis_url": "redis://localhost:6379/0",
+            "encryption_master_key": get_valid_secret(),
+        }
+        return Settings(**{**base, **overrides})  # type: ignore[arg-type]
+
+    def test_feature_flags_default_to_the_static_provider(self) -> None:
+        settings = self._flag_settings()
+
+        assert settings.feature_flag_provider == "static"
+        assert settings.flagsmith_environment_key is None
+        assert settings.flagsmith_api_url == AppSettings.DEFAULT_FLAGSMITH_API_URL
+
+    def test_flagsmith_without_an_environment_key_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="flagsmith_environment_key"):
+            self._flag_settings(feature_flag_provider="flagsmith")
+
+    def test_an_unknown_feature_flag_provider_is_refused(self) -> None:
+        with pytest.raises(ValidationError):
+            self._flag_settings(feature_flag_provider="launchdarkly")
+
+    def test_the_flagsmith_environment_key_is_redacted_in_repr(self) -> None:
+        settings = self._flag_settings(
+            feature_flag_provider="flagsmith", flagsmith_environment_key="ser.super-secret"
+        )
+
+        assert "ser.super-secret" not in repr(settings)
+
+    @pytest.mark.parametrize(
+        ("app_env", "url", "accepted"),
+        [
+            ("development", "http://localhost:8000/api/v1/", True),
+            ("development", "http://flagsmith.example.com/api/v1/", False),
+            ("staging", "http://localhost:8000/api/v1/", False),
+            ("staging", "https://flags.example.com/api/v1/", True),
+        ],
+    )
+    def test_flagsmith_api_url_must_be_https_outside_local_development(
+        self, app_env: str, url: str, accepted: bool
+    ) -> None:
+        if accepted:
+            assert (
+                self._flag_settings(app_env=app_env, flagsmith_api_url=url).flagsmith_api_url == url
+            )
+            return
+        with pytest.raises(ValidationError, match="flagsmith_api_url"):
+            self._flag_settings(app_env=app_env, flagsmith_api_url=url)
+
+    def test_run_recovery_defaults(self) -> None:
+        settings = Settings(
+            database_url="postgresql+asyncpg://test:test@localhost:5432/test",
+            redis_url="redis://localhost:6379/0",
+            encryption_master_key=get_valid_secret(),
+        )
+
+        assert settings.run_recovery_interval_seconds == 30
+        assert settings.run_recovery_max_attempts == 3
+        assert settings.run_stall_seconds == 900
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("run_stall_seconds", 299),
+            ("run_recovery_interval_seconds", 4),
+            ("run_recovery_interval_seconds", 60),
+            ("run_recovery_max_attempts", 0),
+        ],
+    )
+    def test_run_recovery_settings_out_of_range_are_refused(self, field: str, value: int) -> None:
+        with pytest.raises(ValidationError):
+            Settings(
+                database_url="postgresql+asyncpg://test:test@localhost:5432/test",
+                redis_url="redis://localhost:6379/0",
+                encryption_master_key=get_valid_secret(),
+                **{field: value},
+            )
+
     def test_production_requires_log_json(self) -> None:
         """Production environment must have log_json=True."""
         with pytest.raises(ValidationError) as exc_info:
