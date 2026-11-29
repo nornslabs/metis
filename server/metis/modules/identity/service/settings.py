@@ -22,6 +22,7 @@ from metis.modules.identity import repo
 from metis.modules.identity.dto import (
     DEFAULT_MAX_STEPS,
     DEFAULT_RUN_BUDGET_USD,
+    FlagsResponse,
     Membership,
     ProviderKeys,
     SettingsPatch,
@@ -38,6 +39,17 @@ logger = get_logger(__name__)
 def _as_dict(value: object) -> dict[str, object]:
     """A remote JSON config value as an object; anything else counts as unset."""
     return value if isinstance(value, dict) else {}
+
+
+async def get_runtime_flags(
+    workspace_id: UUID, flags: FeatureFlagProvider | None = None
+) -> FlagsResponse:
+    """Runtime kill-switch state evaluated for ``workspace_id``."""
+    settings = get_settings()
+    _flags = flags or build_feature_flag_provider(settings)
+    context = FlagContext(workspace_id=workspace_id, environment=settings.app_env)
+    llm_enabled = await _flags.is_enabled("llm_enabled", context, default=True)
+    return FlagsResponse(llm_enabled=llm_enabled)
 
 
 async def get_settings_overview(

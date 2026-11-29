@@ -60,6 +60,7 @@ class ErrorCode(StrEnum):
     INVITE_EXPIRED = "workspace.invite_expired"
 
     # -------------------------------------------------------------------- provider
+    FEATURE_DISABLED = "feature.disabled"
     PROVIDER_NOT_CONFIGURED = "provider.not_configured"
     PROVIDER_LLM_NOT_READY = "provider.llm_not_ready"
     PROVIDER_KEY_NOT_FOUND = "provider.key_not_found"
@@ -283,6 +284,11 @@ ERROR_CATALOG: dict[ErrorCode, ErrorSpec] = {
         retryable=False,
     ),
     # provider
+    ErrorCode.FEATURE_DISABLED: ErrorSpec(
+        status=403,
+        title="LLM feature is being developed.",
+        retryable=False,
+    ),
     ErrorCode.PROVIDER_NOT_CONFIGURED: ErrorSpec(
         status=402,
         title="Provider Not Configured",
@@ -790,6 +796,12 @@ class SecretDecryptError(MetisError):
     code: ErrorCode = ErrorCode.SECRET_DECRYPT_FAILED
 
 
+class FeatureDisabledError(MetisError):
+    """A runtime kill switch disabled the requested capability."""
+
+    code: ErrorCode = ErrorCode.FEATURE_DISABLED
+
+
 class ProviderNotConfiguredError(MetisError):
     """The workspace has no key for the provider; the user must add one."""
 
@@ -1037,6 +1049,7 @@ __all__ = [
     "MalformedEventError",
     "SecretDecryptError",
     "LlmNotReadyError",
+    "FeatureDisabledError",
     "ProviderNotConfiguredError",
     "provider_not_configured",
     "ProviderKeyNotFoundError",

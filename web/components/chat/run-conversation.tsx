@@ -23,7 +23,7 @@ import { UserBubble } from "@/components/chat/user-bubble";
 import { useAnswerActions } from "@/components/chat/use-answer-actions";
 import { useRunPrompts } from "@/components/chat/use-run-prompts";
 import { useRefreshIdea, useStartRunAction, useStopRunAction } from "@/components/chat/use-run-actions";
-import { isKillSwitchRunError, showKillSwitchToast } from "@/lib/keys/readiness";
+import { isKillSwitchRunError, isLlmBlocked, KILL_SWITCH_TITLE, showKillSwitchToast } from "@/lib/keys/readiness";
 import { usePhaseReview } from "@/lib/plan/use-plan-state";
 import { queryKeys } from "@/lib/api/queries/keys";
 import { useSTTTranscription } from "@/lib/stt/use-stt-transcription";
@@ -166,7 +166,7 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
   }, [run.id, state.status, state.error]);
   const active = isActiveStatus(state.status) && !streamLost;
   const canContinue = isTerminalStatus(state.status);
-  const canSubmitPrompt = canContinue && !starting;
+  const canSubmitPrompt = canContinue && !starting && !isLlmBlocked(gate);
   const { awaiting, question, offered, approval, advice, specReview, phaseReview, exportStep, answeredHere, mode } = useRunPrompts({
     state,
     streamLost,
@@ -180,7 +180,7 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
     if (phaseReview) review.sync(run.id, phaseReview.phases);
   }, [review, run.id, phaseReview]);
   const suggestions = useSuggestions(idea.id, advice !== null);
-  const canAnswer = question !== null && !answers.pending;
+  const canAnswer = question !== null && !answers.pending && !gate.llmDisabled;
   const starts = outputStarts(state.steps, idea.stage);
   const researcherStarted = starts.researchStarted;
   const specStarted = specReviewId !== null || starts.specStarted;
@@ -242,7 +242,7 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
       label="Reply to Metis"
       textarea={{
         ...form.register("text"),
-        disabled: question === null && !canSubmitPrompt,
+        disabled: question === null ? !canSubmitPrompt : Boolean(gate.llmDisabled),
         placeholder,
       }}
       action={question !== null || canContinue || !active ? "send" : stopping ? "stopping" : "stop"}
@@ -253,7 +253,9 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
       error={formError}
       voice={voice}
       above={
-        question !== null && offered === null ? (
+        gate.llmDisabled ? (
+          <KeyGateNotice gate={gate} includeExa={false} />
+        ) : question !== null && offered === null ? (
           <QuickReplies
             disabled={answers.pending}
             onReply={(value) => answers.answer(seq, question, { text: value, value: textValue(value, false) })}
@@ -314,7 +316,13 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
           text={liveText.tail}
           streamLost={streamLost}
           sourceCount={sourceCount}
-          retry={<StartRunButton label="Retry" pending={starting} onClick={() => start()} blocked={gate.llmBlock !== null} />}
+          retry={
+            gate.llmDisabled ? (
+              <RunNote>{KILL_SWITCH_TITLE}</RunNote>
+            ) : (
+              <StartRunButton label="Retry" pending={starting} onClick={() => start()} blocked={isLlmBlocked(gate)} />
+            )
+          }
           outputs={
             run.id === outputsRunId ? (
               <OutputCards
@@ -381,8 +389,10 @@ export function NoRunConversation({ idea }: { idea: Idea }) {
       }
       body={
         <div className="flex items-center gap-2">
-          <RunNote>No run yet.</RunNote>
-          <StartRunButton label="Start" pending={pending} onClick={() => start()} blocked={gate.llmBlock !== null} />
+          <RunNote>{gate.llmDisabled ? KILL_SWITCH_TITLE : "No run yet."}</RunNote>
+          {gate.llmDisabled ? null : (
+            <StartRunButton label="Start" pending={pending} onClick={() => start()} blocked={isLlmBlocked(gate)} />
+          )}
         </div>
       }
     />

@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from metis.adapters.feature_flags import StaticProvider
 from metis.agent.llm import LLMGateway, _vendor_from_base_url
 from metis.core.config import get_settings
-from metis.core.errors import ProviderNotConfiguredError
+from metis.core.errors import FeatureDisabledError
 from metis.core.ports import FlagContext
 from metis.modules import auth, identity
 from metis.modules.identity import MemberRole, Membership, ProviderKind
@@ -98,7 +98,7 @@ async def test_llm_enabled_false_blocks_all_providers(
     monkeypatch.setenv("FF_LLM_ENABLED", "false")
     gw = LLMGateway(uuid4(), uuid4(), flags=StaticProvider(os.environ))
 
-    with pytest.raises(ProviderNotConfiguredError) as caught:
+    with pytest.raises(FeatureDisabledError) as caught:
         await gw.chat_model(None, "interview")  # type: ignore[arg-type]
 
     assert caught.value.meta == {"provider": "llm", "reason": "kill_switch"}
@@ -140,7 +140,7 @@ async def test_provider_flag_false_blocks_only_that_provider(
     gw = _gw(engine, workspace_id, app_sessions, server, run_id)
 
     async with app_sessions() as session:
-        with pytest.raises(ProviderNotConfiguredError) as caught:
+        with pytest.raises(FeatureDisabledError) as caught:
             await gw.chat_model(session, "interview")
     assert caught.value.meta == {"provider": vendor, "reason": "kill_switch"}
     assert server.requests == []
@@ -191,7 +191,7 @@ async def test_provider_flags_switch_without_redeploy(
     get_settings.cache_clear()
     gw_off = _gw(engine, workspace_id, app_sessions, server, run_id)
     async with app_sessions() as session:
-        with pytest.raises(ProviderNotConfiguredError) as caught:
+        with pytest.raises(FeatureDisabledError) as caught:
             await gw_off.chat_model(session, "interview")
     assert caught.value.meta == {"provider": "openai", "reason": "kill_switch"}
     assert server.requests == []
@@ -282,7 +282,7 @@ async def test_flag_flipped_after_model_built_blocks_next_call(
     async with app_sessions() as session:
         await gw.chat_model(session, "interview")
         monkeypatch.setenv("FF_LLM_OPENAI_ENABLED", "false")
-        with pytest.raises(ProviderNotConfiguredError) as caught:
+        with pytest.raises(FeatureDisabledError) as caught:
             await gw.chat_model(session, "interview")
     assert caught.value.meta == {"provider": "openai", "reason": "kill_switch"}
 

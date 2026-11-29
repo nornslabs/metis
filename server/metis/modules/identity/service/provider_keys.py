@@ -13,18 +13,21 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from metis.adapters.feature_flags import build_feature_flag_provider
 from metis.adapters.llm import OpenAICompatibleClient
 from metis.adapters.mcp.exa import ExaMcpClient
 from metis.core import crypto
 from metis.core.config import get_settings
 from metis.core.db import WORKSPACE_SETTING
 from metis.core.errors import (
+    FeatureDisabledError,
     ProviderKeyNotFoundError,
     ProviderNotConfiguredError,
     UpstreamError,
     provider_not_configured,
 )
 from metis.core.logging import get_logger
+from metis.core.ports import FlagContext
 from metis.helpers.http import ClientFactory
 from metis.helpers.validation import validate_input
 from metis.modules.identity import repo
@@ -60,6 +63,7 @@ async def set_key(
 ) -> ProviderKeyView:
     """Seal and save the workspace's key of ``kind``, replacing any previous one (owners only)."""
     require_owner(membership, "change provider keys")
+    await _require_llm_enabled(kind, membership.workspace.id)
     context = {ALLOW_LOCAL_HTTP: get_settings().is_development}
     new = validate_input(
         NewProviderKey, context, kind=kind, value=value, base_url=base_url, model=model
@@ -126,6 +130,7 @@ async def test_key(
     A provider failure is returned in ``KeyTestResult.error`` rather than
     raised, so the caller can commit the recorded result.
     """
+    await _require_llm_enabled(kind, workspace_id)
     async with repo.rls.context(session, WORKSPACE_SETTING, workspace_id):
         row = await _saved_key(session, workspace_id, kind)
         error: UpstreamError | None = None
@@ -179,3 +184,17 @@ async def _check_provider(make_client: ClientFactory, creds: ProviderCredentials
             "The llm key has no base_url; save it again", meta={"provider": ProviderKind.LLM.value}
         )
     await OpenAICompatibleClient(make_client, creds.base_url, creds.api_key).list_models()
+
+
+async def _require_llm_enabled(kind: ProviderKind, workspace_id: UUID) -> None:
+    """Reject LLM key mutations/tests when the ``llm_enabled`` kill switch is off."""
+    if kind is not ProviderKind.LLM:
+        return
+    settings = get_settings()
+    flags = build_feature_flag_provider(settings)
+    context = FlagContext(workspace_id=workspace_id, environment=settings.app_env)
+    if not await flags.is_enabled("llm_enabled", context, default=True):
+        raise FeatureDisabledError(
+            "LLM feature is being developed.",
+            meta={"provider": "llm", "reason": "kill_switch"},
+        )

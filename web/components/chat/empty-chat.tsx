@@ -17,7 +17,7 @@ import { useCreateIdea } from "@/lib/api/mutations/use-create-idea";
 import { newIdempotencyKey, useStartRun } from "@/lib/api/mutations/use-start-run";
 import { useKeyGate } from "@/lib/api/queries/use-key-gate";
 import { useSTTTranscription } from "@/lib/stt/use-stt-transcription";
-import { isKillSwitchError, llmNotReadyMessage, showKillSwitchToast } from "@/lib/keys/readiness";
+import { isKillSwitchError, isLlmBlocked, llmNotReadyMessage, showKillSwitchToast } from "@/lib/keys/readiness";
 import { ideaFormSchema, toNewIdea, type IdeaFormValues } from "@/lib/schemas/idea-form";
 
 const SUGGESTIONS = [
@@ -69,7 +69,7 @@ function useSubmitIdea() {
 export function EmptyChat() {
   const { submit, pending, error } = useSubmitIdea();
   const gate = useKeyGate();
-  const blocked = gate.llmBlock !== null;
+  const blocked = isLlmBlocked(gate);
   const form = useForm<IdeaFormValues>({
     resolver: zodResolver(ideaFormSchema),
     defaultValues: { text: "" },

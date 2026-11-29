@@ -25,7 +25,7 @@ from metis.adapters.feature_flags import StaticProvider
 from metis.agent.tools.mcp import McpRunContext, load_mcp_tools
 from metis.agent.tools.mcp_policy import McpToolPolicy
 from metis.core.config import get_settings
-from metis.core.errors import ProviderNotConfiguredError
+from metis.core.errors import FeatureDisabledError, ProviderNotConfiguredError
 from metis.core.ports import FlagContext
 from metis.modules.integrations import IntegrationProvider
 from tests.agent.llm_helpers import (
@@ -179,7 +179,7 @@ async def test_all_five_kill_switches_work_independently(
         workspace_id, run_id, sessions=app_sessions, http_client=server.client()
     )
     async with app_sessions() as session:
-        with pytest.raises(ProviderNotConfiguredError):
+        with pytest.raises(FeatureDisabledError):
             await gw_off.chat_model(session, "interview")
     assert server.requests == []
 

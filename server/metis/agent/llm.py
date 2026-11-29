@@ -33,6 +33,7 @@ from metis.agent.tracing import tracing_callbacks
 from metis.core.config import get_settings
 from metis.core.db import get_session_maker, set_workspace, transaction
 from metis.core.errors import (
+    FeatureDisabledError,
     ProviderNotConfiguredError,
     UpstreamError,
     provider_not_configured,
@@ -160,28 +161,28 @@ class LLMGateway:
         return plain if isinstance(plain, dict) else default_routing
 
     async def _require_llm_enabled(self) -> None:
-        """Raise ``ProviderNotConfiguredError`` when the ``llm_enabled`` kill switch is off.
+        """Raise ``FeatureDisabledError`` when the ``llm_enabled`` kill switch is off.
 
         The ``FlagContext`` carries the run's workspace and the deployment environment.
         The flag itself is decided by the configured provider, so this gateway never
         reads flags directly.
         """
         if not await self._flags.is_enabled("llm_enabled", self._flag_context(), default=True):
-            raise ProviderNotConfiguredError(
-                "LLM calls are disabled: the ``llm_enabled`` kill switch is off.",
+            raise FeatureDisabledError(
+                "LLM feature is being developed.",
                 meta={"provider": "llm", "reason": "kill_switch"},
             )
 
     async def _require_provider_enabled(self, vendor: str) -> None:
-        """Raise ``ProviderNotConfiguredError`` when ``llm_{vendor}_enabled`` is off.
+        """Raise ``FeatureDisabledError`` when ``llm_{vendor}_enabled`` is off.
 
         Runs after the master ``llm_enabled`` switch. An unset flag counts as on, like the
         master switch. The error names the disabled vendor.
         """
         flag = f"llm_{vendor}_enabled"
         if not await self._flags.is_enabled(flag, self._flag_context(), default=True):
-            raise ProviderNotConfiguredError(
-                f"LLM calls are disabled: the `{flag}` kill switch is off.",
+            raise FeatureDisabledError(
+                "LLM feature is being developed.",
                 meta={"provider": vendor, "reason": "kill_switch"},
             )
 

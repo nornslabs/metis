@@ -11,6 +11,7 @@ import { errorMessage, fieldErrors, isApiError } from "@/lib/api/errors";
 import { useSaveKey } from "@/lib/api/mutations/use-save-key";
 import { useUpdateSettings } from "@/lib/api/mutations/use-update-settings";
 import { useCurrentWorkspace } from "@/lib/api/queries/use-current-workspace";
+import { useFlags } from "@/lib/api/queries/use-flags";
 import { useSettings } from "@/lib/api/queries/use-settings";
 import type { components } from "@/lib/api/schema";
 import { keysFormSchema, type KeysFormValues } from "@/lib/schemas/settings-forms";
@@ -146,6 +147,7 @@ function KeysForm({ settings, canWrite, notice, onNotice, onClose }: KeysFormPro
   });
 
   const saving = saveKey.isPending || updateSettings.isPending;
+  const { llmEnabled } = useFlags();
 
   return (
     <FormProvider {...form}>
@@ -157,17 +159,19 @@ function KeysForm({ settings, canWrite, notice, onNotice, onClose }: KeysFormPro
                 Only workspace owners can change keys.
               </p>
             )}
-            <SettingsGroup
-              title="Language model"
-              hint="Any OpenAI-compatible endpoint. Keys are encrypted and never shown again."
-            >
-              <LlmKeyFields
-                view={settings.keys.llm}
-                canWrite={canWrite}
-                replacing={replacingLlm}
-                onReplacingChange={setReplacingLlm}
-              />
-            </SettingsGroup>
+            {llmEnabled ? (
+              <SettingsGroup
+                title="Language model"
+                hint="Any OpenAI-compatible endpoint. Keys are encrypted and never shown again."
+              >
+                <LlmKeyFields
+                  view={settings.keys.llm}
+                  canWrite={canWrite}
+                  replacing={replacingLlm}
+                  onReplacingChange={setReplacingLlm}
+                />
+              </SettingsGroup>
+            ) : null}
             <SettingsGroup title="Research">
               <ExaKeyFields
                 view={settings.keys.exa}

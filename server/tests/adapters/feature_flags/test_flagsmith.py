@@ -310,3 +310,20 @@ async def test_experiment_variant_is_read_for_the_workspace_identity() -> None:
     )
 
     assert [call[0] for call in client.identity_calls] == [str(workspace_id)]
+
+
+def test_sdk_factory_configures_1_second_environment_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_flagsmith(**kwargs: Any) -> FakeClient:
+        captured.update(kwargs)
+        return FakeClient({})
+
+    monkeypatch.setattr("metis.adapters.feature_flags.flagsmith.Flagsmith", fake_flagsmith)
+    factory = FlagsmithProvider._sdk_factory("ser.test", "https://flags.example/api/v1/")
+    factory()
+
+    assert captured["enable_local_evaluation"] is True
+    assert captured["environment_refresh_interval_seconds"] == 1

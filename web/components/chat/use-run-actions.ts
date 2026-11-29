@@ -6,7 +6,7 @@ import { useState } from "react";
 import { ApiError, describeError } from "@/lib/api/errors";
 import {
   isKillSwitchError,
-  KILL_SWITCH_DESCRIPTION,
+  KILL_SWITCH_TITLE,
   llmNotReadyMessage,
   showKillSwitchToast,
 } from "@/lib/keys/readiness";
@@ -44,7 +44,7 @@ export function useStartRunAction(ideaId: string) {
         onError: (error) => {
           if (isKillSwitchError(error)) {
             showKillSwitchToast();
-            setError(KILL_SWITCH_DESCRIPTION);
+            setError(KILL_SWITCH_TITLE);
             onRejected?.();
             return;
           }
