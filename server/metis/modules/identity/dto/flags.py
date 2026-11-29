@@ -9,3 +9,4 @@ class FlagsResponse(FrozenModel):
     """Runtime kill-switch flags evaluated for the current workspace."""
 
     llm_enabled: bool
+    linear_enabled: bool
