@@ -7,10 +7,9 @@ import { AsciiOwl } from "@/components/chat/ascii-owl";
 import { Thread } from "@/components/chat/thread";
 import type { OwlState } from "@/components/brand/owl-mark";
 import { UserBubble } from "@/components/chat/user-bubble";
-import { Badge } from "@/components/ui/badge";
+import { StageBadge } from "@/components/chat/stage-badge";
 import type { components } from "@/lib/api/schema";
 import { distanceFromBottom, shouldFollow } from "@/lib/chat/scroll";
-import { stageLabel } from "@/lib/events/labels";
 
 type Idea = components["schemas"]["Idea"];
 
@@ -38,6 +37,8 @@ interface ConversationLayoutProps {
   turns?: ReactNode;
   /** The agent message's content. */
   body: ReactNode;
+  /** True when `interview` already renders the body inside its last question, so no second message is drawn. */
+  bodyInInterview?: boolean;
   /** The dock at the bottom: the composer, the answer options or the working bar. */
   composer: ReactNode;
   /** The latest agent message's owl: `working` while busy, `waiting` while the dock asks. */
@@ -49,7 +50,7 @@ interface ConversationLayoutProps {
 }
 
 /** The idea page: the idea, the interview, Metis's message for the run, and the composer. */
-export function ConversationLayout({ idea, interview, turns, body, composer, scrollKey, owl, sentCount = 0 }: ConversationLayoutProps) {
+export function ConversationLayout({ idea, interview, turns, body, bodyInInterview = false, composer, scrollKey, owl, sentCount = 0 }: ConversationLayoutProps) {
   const endRef = useStickToBottom(scrollKey, sentCount);
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -59,16 +60,11 @@ export function ConversationLayout({ idea, interview, turns, body, composer, scr
           <UserBubble text={idea.raw_text} />
           {turns}
           {interview}
-          <AgentMessage
-            owl={owl}
-            aside={
-              <Badge variant="outline" className="h-badge px-1.5 text-meta font-normal" aria-label={`Stage: ${stageLabel(idea.stage)}`}>
-                {stageLabel(idea.stage)}
-              </Badge>
-            }
-          >
-            {body}
-          </AgentMessage>
+          {bodyInInterview ? null : (
+            <AgentMessage owl={owl} aside={<StageBadge stage={idea.stage} />}>
+              {body}
+            </AgentMessage>
+          )}
           <div ref={endRef} />
         </Thread>
       </div>

@@ -16,6 +16,7 @@ import { RunDock } from "@/components/chat/run-dock";
 import { KeyGateNotice } from "@/components/chat/key-gate-notice";
 import { PastRunTurn } from "@/components/chat/past-run-turn";
 import { InterviewMessages } from "@/components/chat/interview-messages";
+import { StageBadge } from "@/components/chat/stage-badge";
 import { QuickReplies } from "@/components/chat/quick-replies";
 import { RunNote, StartRunButton } from "@/components/chat/run-notice";
 import { RunMessageBody } from "@/components/chat/run-message";
@@ -41,7 +42,7 @@ import { outputStarts } from "@/lib/events/output-starts";
 import { useRunEvents } from "@/lib/events/use-run-events";
 import { stepCounter } from "@/lib/events/work-summary";
 import { countQuestions, splitSegments } from "@/lib/interview/segments";
-import { buildInterviewThread, groupByRun } from "@/lib/interview/thread";
+import { buildInterviewThread, endsWithAgentQuestion, groupByRun } from "@/lib/interview/thread";
 import { answerSchema, pickValue, textValue, toAnswer, type AnswerFormValues } from "@/lib/schemas/answer";
 import { acceptedFor } from "@/lib/scores/decision";
 import { useReportRunBusy } from "@/lib/workspace/run-activity";
@@ -273,13 +274,74 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
   useReportRunBusy(idea.id, mode === "busy");
   const waiting = awaiting && !answeredHere;
   const owl = waiting ? "waiting" : mode === "busy" ? "working" : "idle";
+  // Work that follows an unanswered question is part of that message, not a second one.
+  const bodyInInterview = endsWithAgentQuestion(liveInterview);
+  const bodyNode = (
+    <RunMessageBody
+      state={state}
+      text={liveText.tail}
+      streamLost={streamLost}
+      sourceCount={sourceCount}
+      retry={
+        gate.llmDisabled ? (
+          <RunNote>{KILL_SWITCH_TITLE}</RunNote>
+        ) : (
+          <StartRunButton label="Retry" pending={starting} onClick={() => start()} blocked={isLlmBlocked(gate)} />
+        )
+      }
+      outputs={
+        run.id === outputsRunId ? (
+          <OutputCards
+            ideaId={idea.id}
+            ideaTitle={idea.title}
+            runActive={active || state.status === "awaiting_user"}
+            scoringStarted={state.steps.some((step) => step.node === SCORER_NODE)}
+            researchStarted={researcherStarted}
+            specStarted={specStarted}
+            planStarted={planStarted}
+            runId={run.id}
+            runStatus={state.status}
+            phaseReview={phaseReview}
+          />
+        ) : null
+      }
+      approval={
+        <RunApprovals
+          advice={advice}
+          approval={approval}
+          specReview={specReview}
+          phaseReview={phaseReview}
+          exportStep={exportStep}
+          runId={run.id}
+          ideaId={idea.id}
+          ideaText={idea.raw_text}
+          accepted={acceptedFor(suggestions.data ?? [], advice?.scoreRunId ?? "")}
+          adviceChoices={answers.adviceChoices}
+          decisions={answers.decisions}
+          disabled={answers.pending}
+          onAdvise={(value, decision) => answers.advise(seq, value, decision)}
+          onDecide={(approved) => answers.decide(seq, approved)}
+          onOpenSpec={() => openOutput("spec")}
+          onOpenPhases={() => openOutput("plan")}
+        />
+      }
+    />
+  );
   return (
     <ConversationLayout
       idea={idea}
       owl={owl}
       sentCount={answers.sent.length + answers.decisions.length + answers.adviceChoices.length}
       scrollKey={`${state.status}:${state.steps.length}:${state.text.length}:${thread.messages.length}:${answers.decisions.length}:${answers.adviceChoices.length}:${history.length}`}
-      interview={<InterviewMessages messages={liveInterview} leads={liveText.leads} />}
+      interview={
+        <InterviewMessages
+          messages={liveInterview}
+          leads={liveText.leads}
+          trailing={bodyInInterview ? bodyNode : undefined}
+          aside={<StageBadge stage={idea.stage} />}
+          owl={owl}
+        />
+      }
       turns={
         <>
           {history.map((past) => (
@@ -310,57 +372,8 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
           error={answers.error ?? stopError ?? startError}
         />
       }
-      body={
-        <RunMessageBody
-          state={state}
-          text={liveText.tail}
-          streamLost={streamLost}
-          sourceCount={sourceCount}
-          retry={
-            gate.llmDisabled ? (
-              <RunNote>{KILL_SWITCH_TITLE}</RunNote>
-            ) : (
-              <StartRunButton label="Retry" pending={starting} onClick={() => start()} blocked={isLlmBlocked(gate)} />
-            )
-          }
-          outputs={
-            run.id === outputsRunId ? (
-              <OutputCards
-                ideaId={idea.id}
-                ideaTitle={idea.title}
-                runActive={active || state.status === "awaiting_user"}
-                scoringStarted={state.steps.some((step) => step.node === SCORER_NODE)}
-                researchStarted={researcherStarted}
-                specStarted={specStarted}
-                planStarted={planStarted}
-                runId={run.id}
-                runStatus={state.status}
-                phaseReview={phaseReview}
-              />
-            ) : null
-          }
-          approval={
-            <RunApprovals
-              advice={advice}
-              approval={approval}
-              specReview={specReview}
-              phaseReview={phaseReview}
-              exportStep={exportStep}
-              runId={run.id}
-              ideaId={idea.id}
-              ideaText={idea.raw_text}
-              accepted={acceptedFor(suggestions.data ?? [], advice?.scoreRunId ?? "")}
-              adviceChoices={answers.adviceChoices}
-              decisions={answers.decisions}
-              disabled={answers.pending}
-              onAdvise={(value, decision) => answers.advise(seq, value, decision)}
-              onDecide={(approved) => answers.decide(seq, approved)}
-              onOpenSpec={() => openOutput("spec")}
-              onOpenPhases={() => openOutput("plan")}
-            />
-          }
-        />
-      }
+      body={bodyNode}
+      bodyInInterview={bodyInInterview}
     />
   );
 }

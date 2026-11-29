@@ -51,6 +51,11 @@ function userMessage(key: string, runId: string, question: string, text: string,
   return wasPicked(sent, question, text) ? { role: "user", key, runId, text, picked: true } : { role: "user", key, runId, text };
 }
 
+/** True when the last message is a question Metis is still waiting on, so the run's work belongs in it. */
+export function endsWithAgentQuestion(messages: readonly InterviewMessage[]): boolean {
+  return messages.at(-1)?.role === "agent";
+}
+
 /** The messages grouped by the run that asked them, each group in its original order. */
 export function groupByRun(messages: readonly InterviewMessage[]): ReadonlyMap<string, readonly InterviewMessage[]> {
   const groups = new Map<string, InterviewMessage[]>();
