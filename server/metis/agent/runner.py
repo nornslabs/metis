@@ -55,7 +55,7 @@ from metis.agent.state import initial_state
 from metis.agent.supervisor import Specialist
 from metis.core.config import get_settings
 from metis.core.db import get_session_maker, set_workspace
-from metis.core.errors import ERROR_CATALOG, ErrorCode, MetisError
+from metis.core.errors import ERROR_CATALOG, ErrorCode, FeatureDisabledError, MetisError
 from metis.core.events import RunEventType
 from metis.core.logging import get_logger
 from metis.core.ports import FeatureFlagProvider, FlagContext
@@ -381,7 +381,15 @@ async def _fail(
     deps: RunnerDeps, publisher: RunEventPublisher, run: WorkflowRun, exc: Exception
 ) -> None:
     code = exc.code if isinstance(exc, MetisError) else ErrorCode.RUN_FAILED
-    logger.exception("run.failed", code=code.value)
+    if isinstance(exc, FeatureDisabledError):
+        logger.warning(
+            "run.blocked",
+            code=code.value,
+            reason=(exc.meta or {}).get("reason"),
+            detail=str(exc),
+        )
+    else:
+        logger.exception("run.failed", code=code.value)
     try:
         await _record_failure(deps, publisher, run, _error(code.value))
     except Exception:  # noqa: BLE001
