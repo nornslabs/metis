@@ -184,7 +184,7 @@ def build_integrator(
                     {
                         "type": RunEventType.NOTICE.value,
                         "code": "export.skipped_linear_disabled",
-                        "text": "Linear export is skipped: the linear_enabled kill switch is off.",
+                        "text": "Linear export is coming soon.",
                     }
                 )
             else:

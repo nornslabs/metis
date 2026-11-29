@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCurrentWorkspace } from "@/lib/api/queries/use-current-workspace";
+import { useFlags } from "@/lib/api/queries/use-flags";
 import { queryKeys } from "@/lib/api/queries/keys";
 import { useWorkspaceId } from "@/lib/api/use-workspace-id";
 import {
@@ -50,14 +51,17 @@ export function IntegrationsPanel() {
   const pathname = usePathname();
   const search = useSearchParams();
   const { data: current } = useCurrentWorkspace();
+  const { linearEnabled } = useFlags();
   useConnectReturn();
 
   return (
     <SettingsGroup title="Planning tools" hint="Export plans to Linear. The team is chosen when you export.">
-      <LinearCard
-        canWrite={current?.role === "owner"}
-        redirectPath={connectRedirectPath(pathname, new URLSearchParams(search))}
-      />
+      {linearEnabled ? (
+        <LinearCard
+          canWrite={current?.role === "owner"}
+          redirectPath={connectRedirectPath(pathname, new URLSearchParams(search))}
+        />
+      ) : null}
       <div className="flex items-center gap-2.5 border p-2.5 text-control">
         <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center border font-semibold">
           N

@@ -17,15 +17,18 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from metis.adapters.feature_flags import build_feature_flag_provider
 from metis.adapters.mcp import oauth
 from metis.core.config import get_settings
 from metis.core.db import set_user, set_workspace
 from metis.core.errors import (
+    FeatureDisabledError,
     IntegrationOAuthFailedError,
     IntegrationOAuthStateInvalidError,
     UpstreamError,
 )
 from metis.core.logging import get_logger
+from metis.core.ports import FlagContext
 from metis.core.security import code_challenge, new_code_verifier, new_oauth_value
 from metis.helpers.http import ClientFactory
 from metis.helpers.redirects import safe_relative_path
@@ -67,6 +70,7 @@ async def start_connect(
 ) -> ConnectStarted:
     """Remember a new connect attempt and return the provider URL to send the browser to."""
     permissions.require_owner(membership, "connect integrations")
+    await _require_linear_enabled(provider, membership.workspace.id)
     server_url = servers.server_url(provider)
     workspace_id = membership.workspace.id
     redirect_uri = callback_url(provider)
@@ -252,3 +256,22 @@ def _failed(
         f"Connecting {provider_label(provider)} failed. Please try again.",
         meta={"provider": provider.value, "reason": reason},
     )
+
+
+async def _require_linear_enabled(provider: IntegrationProvider, workspace_id: object) -> None:
+    """Reject Linear OAuth connect when the ``linear_enabled`` kill switch is off."""
+    if provider is not IntegrationProvider.LINEAR:
+        return
+    from uuid import UUID
+
+    settings = get_settings()
+    flags = build_feature_flag_provider(settings)
+    context = FlagContext(
+        workspace_id=workspace_id if isinstance(workspace_id, UUID) else None,
+        environment=settings.app_env,
+    )
+    if not await flags.is_enabled("linear_enabled", context, default=True):
+        raise FeatureDisabledError(
+            "Linear export is coming soon.",
+            meta={"provider": "linear", "reason": "kill_switch"},
+        )

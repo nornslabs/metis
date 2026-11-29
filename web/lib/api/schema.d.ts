@@ -1236,6 +1236,8 @@ export interface components {
          * @description Runtime kill-switch flags evaluated for the current workspace.
          */
         FlagsResponse: {
+            /** Linear Enabled */
+            linear_enabled: boolean;
             /** Llm Enabled */
             llm_enabled: boolean;
         };

@@ -8,6 +8,7 @@ import { PaneBanner } from "@/components/panel/pane-banner";
 import { useStartExport } from "@/components/export/use-start-export";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useIdeaExport } from "@/lib/api/queries/use-export-summaries";
+import { useFlags } from "@/lib/api/queries/use-flags";
 import { exportStatusView, progressLine, progressPercent, type ExportStatusView } from "@/lib/export/status";
 import { useLiveExport } from "@/lib/export/live-export";
 import { withSettingsTab } from "@/lib/settings/tab";
@@ -73,6 +74,7 @@ function Succeeded({ view }: { view: Extract<ExportStatusView, { kind: "succeede
 
 function Failed({ ideaId, view }: { ideaId: string; view: Extract<ExportStatusView, { kind: "failed" }> }) {
   const exporter = useStartExport(ideaId);
+  const { linearEnabled } = useFlags();
   const pathname = usePathname();
   const search = useSearchParams();
   const settingsHref = withSettingsTab(pathname, new URLSearchParams(search), "integrations");
@@ -94,7 +96,11 @@ function Failed({ ideaId, view }: { ideaId: string; view: Extract<ExportStatusVi
       ) : null}
       {exporter.error ? <span className="text-meta text-destructive">{exporter.error}</span> : null}
       <div className="flex flex-wrap gap-1.5">
-        {view.reconnect ? (
+        {!linearEnabled ? (
+          <Button type="button" size="sm" disabled>
+            Coming soon
+          </Button>
+        ) : view.reconnect ? (
           <Link href={settingsHref} className={LINK_CLASS}>
             Reconnect Linear
           </Link>

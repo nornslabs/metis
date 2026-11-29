@@ -49,7 +49,8 @@ async def get_runtime_flags(
     _flags = flags or build_feature_flag_provider(settings)
     context = FlagContext(workspace_id=workspace_id, environment=settings.app_env)
     llm_enabled = await _flags.is_enabled("llm_enabled", context, default=True)
-    return FlagsResponse(llm_enabled=llm_enabled)
+    linear_enabled = await _flags.is_enabled("linear_enabled", context, default=True)
+    return FlagsResponse(llm_enabled=llm_enabled, linear_enabled=linear_enabled)
 
 
 async def get_settings_overview(
