@@ -27,3 +27,7 @@ _Avoid_: architecture doc, tech spec
 **Issue brief**
 A Linear issue's description when it holds everything needed to build the task: goal, context, requirements, what not to do, acceptance criteria, and a link to the HLD component. A developer only needs the issue number.
 _Avoid_: ticket text, issue body
+
+**Kill switch**
+An admin-controlled runtime switch that turns an entire product capability (such as language model access) on or off across workspaces without redeploying.
+_Avoid_: admin toggle, flagsmith button, trial ended

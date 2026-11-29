@@ -161,6 +161,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Flags
+         * @description Return runtime kill-switch state for the active workspace.
+         */
+        get: operations["get_flags_v1_flags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -1210,6 +1230,14 @@ export interface components {
         ExportSummaryList: {
             /** Items */
             items: components["schemas"]["ExportSummary"][];
+        };
+        /**
+         * FlagsResponse
+         * @description Runtime kill-switch flags evaluated for the current workspace.
+         */
+        FlagsResponse: {
+            /** Llm Enabled */
+            llm_enabled: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2476,6 +2504,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportSummaryList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_flags_v1_flags_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Workspace-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagsResponse"];
                 };
             };
             /** @description Validation Error */

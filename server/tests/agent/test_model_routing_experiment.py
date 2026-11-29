@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from metis.agent import runner
 from metis.agent.llm import LLMGateway
 from metis.core.config import get_settings
-from metis.core.errors import ProviderNotConfiguredError
+from metis.core.errors import FeatureDisabledError
 from metis.core.ports import FlagContext
 from metis.modules import ideas
 from tests.agent.llm_helpers import LLM_MODEL, FakeLLMServer, make_run, workspace_with_key
@@ -197,7 +197,7 @@ async def test_no_exposure_when_the_llm_kill_switch_is_off() -> None:
     flags = RecordingFlags({"llm_enabled": False}, variant="balanced")
     gateway = LLMGateway(uuid4(), uuid4(), flags=flags)
 
-    with pytest.raises(ProviderNotConfiguredError):
+    with pytest.raises(FeatureDisabledError):
         await gateway.chat_model(None, "interview")  # type: ignore[arg-type]
 
     assert flags.exposures == []

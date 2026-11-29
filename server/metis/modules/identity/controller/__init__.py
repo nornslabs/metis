@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from metis.modules.identity.controller import settings, workspaces
+from metis.modules.identity.controller import flags, settings, workspaces
 
 router = APIRouter(prefix="/v1", tags=["identity"])
 router.include_router(workspaces.router)
 router.include_router(settings.router)
+router.include_router(flags.router)
 
 __all__ = ["router"]

@@ -18,7 +18,7 @@ from metis.core.ports import FlagContext
 CLIENT_BUILD_COOLDOWN_SECONDS = 30.0
 WARNING_INTERVAL_SECONDS = 60.0
 MAX_WARNING_KEYS = 1000
-ENVIRONMENT_REFRESH_SECONDS = 60
+ENVIRONMENT_REFRESH_SECONDS = 3
 
 logger = structlog.get_logger(__name__)
 

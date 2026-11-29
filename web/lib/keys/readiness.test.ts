@@ -5,6 +5,8 @@ import { ApiError } from "@/lib/api/errors";
 import {
   isKillSwitchError,
   isKillSwitchRunError,
+  isLlmBlocked,
+  KILL_SWITCH_TITLE,
   keyReadiness,
   llmBlockMessage,
   llmNotReadyMessage,
@@ -37,6 +39,13 @@ describe("keyReadiness", () => {
 
   test("does not block a key whose last test passed", () => {
     expect(keyReadiness({ llm: view(true) }).llmBlock).toBeNull();
+    expect(isLlmBlocked(keyReadiness({ llm: view(true) }))).toBe(false);
+  });
+
+  test("marks llmDisabled when llmEnabled is false even with a passing key", () => {
+    const gate = keyReadiness({ llm: view(true) }, false);
+    expect(gate.llmDisabled).toBe(true);
+    expect(isLlmBlocked(gate)).toBe(true);
   });
 
   test("reports whether an Exa key is missing", () => {
@@ -73,19 +82,20 @@ describe("llmNotReadyMessage", () => {
 });
 
 describe("isKillSwitchError", () => {
-  test("detects provider.not_configured with reason=kill_switch", () => {
+  test("detects feature.disabled errors", () => {
     const err = new ApiError({
-      status: 503,
-      code: "provider.not_configured",
-      title: "Provider Not Configured",
+      status: 403,
+      code: "feature.disabled",
+      title: "LLM feature is being developed.",
       meta: { provider: "llm", reason: "kill_switch" },
     });
     expect(isKillSwitchError(err)).toBe(true);
+    expect(KILL_SWITCH_TITLE).toBe("LLM feature is being developed.");
   });
 
   test("ignores missing-key provider.not_configured and other errors", () => {
     const missingKey = new ApiError({
-      status: 400,
+      status: 402,
       code: "provider.not_configured",
       title: "Provider Not Configured",
       meta: { provider: "llm" },
@@ -96,14 +106,14 @@ describe("isKillSwitchError", () => {
 });
 
 describe("isKillSwitchRunError", () => {
-  test("detects kill switch run errors from worker", () => {
+  test("detects feature.disabled run errors from worker", () => {
     expect(
       isKillSwitchRunError({
-        code: "provider.not_configured",
-        message: "LLM calls are disabled: the `llm_enabled` kill switch is off.",
+        code: "feature.disabled",
+        message: "LLM feature is being developed.",
       }),
     ).toBe(true);
-    expect(isKillSwitchRunError({ code: "provider.not_configured", message: "No key" })).toBe(false);
+    expect(isKillSwitchRunError({ code: "provider.not_configured", message: "Provider Not Configured" })).toBe(false);
     expect(isKillSwitchRunError(null)).toBe(false);
   });
 });

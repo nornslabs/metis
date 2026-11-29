@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from metis.adapters.feature_flags import StaticProvider
 from metis.agent.llm import LLMGateway
 from metis.core.config import get_settings
-from metis.core.errors import ProviderNotConfiguredError
+from metis.core.errors import ErrorCode, FeatureDisabledError
 from metis.helpers.pricing import ModelPrice
 from metis.modules.research import EMBEDDING_DIMENSIONS
 from tests.agent.llm_helpers import (
@@ -94,9 +94,10 @@ async def test_llm_enabled_false_blocks_chat_model(
     monkeypatch.setenv("FF_LLM_ENABLED", "false")
     gw = LLMGateway(uuid4(), uuid4(), flags=StaticProvider(os.environ))
 
-    with pytest.raises(ProviderNotConfiguredError) as caught:
+    with pytest.raises(FeatureDisabledError) as caught:
         await gw.chat_model(None, "interview")  # type: ignore[arg-type]
 
+    assert caught.value.code == ErrorCode.FEATURE_DISABLED
     assert caught.value.meta == {"provider": "llm", "reason": "kill_switch"}
 
 
@@ -107,10 +108,20 @@ async def test_llm_enabled_false_blocks_embed(
     monkeypatch.setenv("FF_LLM_ENABLED", "false")
     gw = LLMGateway(uuid4(), uuid4(), flags=StaticProvider(os.environ))
 
-    with pytest.raises(ProviderNotConfiguredError) as caught:
+    with pytest.raises(FeatureDisabledError) as caught:
         await gw.embed(None, ["hello"])  # type: ignore[arg-type]
 
+    assert caught.value.code == ErrorCode.FEATURE_DISABLED
     assert caught.value.meta == {"provider": "llm", "reason": "kill_switch"}
+
+
+def test_runner_error_serializes_feature_disabled_message() -> None:
+    from metis.agent.runner import _error
+
+    assert _error(ErrorCode.FEATURE_DISABLED.value) == {
+        "code": "feature.disabled",
+        "message": "LLM feature is being developed.",
+    }
 
 
 # ------------------------------------------------------------------ enabled flag
@@ -173,7 +184,7 @@ async def test_ff_llm_enabled_integration_blocks_and_allows(
     get_settings.cache_clear()
     gw_off = _gw(engine, workspace_id, app_sessions, server, run_id)
     async with app_sessions() as session:
-        with pytest.raises(ProviderNotConfiguredError):
+        with pytest.raises(FeatureDisabledError):
             await gw_off.chat_model(session, "interview")
     assert server.requests == []
 
