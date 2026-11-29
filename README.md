@@ -88,7 +88,7 @@ Restart your stack (`docker compose up`) after updating `.env`.
 
 ### 2. Flagsmith Dashboard Setup
 
-Metis evaluates flags with `workspace_id` as the identity (falling back to `user_id`, or environment-level when neither is set) and sends `environment` (`APP_ENV`), `user_id` (when present), and `tier` (on LLM/rate-limit lookups) as traits for Flagsmith Segments.
+Metis evaluates flags with `workspace_id` as the identity and sends `environment` (`APP_ENV`) — plus `tier` on LLM routing and rate-limit lookups — as traits for Flagsmith Segments.
 
 #### A. Kill Switches (Boolean Flags)
 
@@ -103,7 +103,7 @@ Create these flags in Flagsmith with their default state **Enabled** (`true`). T
 | `llm_local_enabled` | Local LLM (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`) kill switch |
 | `exa_enabled` | Exa web research tools |
 | `sarvam_enabled` | Sarvam speech-to-text |
-| `linear_enabled` | Linear MCP tools, OAuth/exports, and Settings card |
+| `linear_enabled` | Linear MCP tools, OAuth, exports, and runtime flags endpoint |
 | `notion_enabled` | Notion MCP tools |
 
 #### B. JSON Remote Config (String/JSON Flags)
@@ -112,9 +112,9 @@ Create these flags as **Enabled** with JSON string values (all default to `{}` w
 
 | Flag Name | Example JSON Value | Purpose |
 | --- | --- | --- |
-| `model_routing` | `{"free": "gpt-4o-mini", "default": "gpt-4o"}` | Maps tier/purpose keys to model IDs |
+| `model_routing` | `{"free": "gpt-4o-mini", "default": "gpt-4o"}` | Maps `tier`, `"default"`, or `"fallback"` keys to model IDs |
 | `rate_limits` | `{"free": {"requests_per_minute": 5}, "default": {"requests_per_minute": 0}}` | Per-tier RPM limit (`0` = unlimited) |
-| `capabilities` | `{"voice_input": true}` | Workspace capability flags returned in Settings |
+| `capabilities` | `{"voice_input": true}` | Workspace capabilities JSON object returned by the settings API |
 | `run_budget_usd` | `{"value": 1.5}` | Overrides workspace `run_budget_usd` |
 | `max_steps` | `{"value": 25}` | Overrides workspace `max_steps` |
 
@@ -131,7 +131,7 @@ To run A/B/n experiments across model-routing strategies:
    - `model_routing_quality_optimized`
    - `model_routing_balanced`
 
-Metis evaluates `model_routing_strategy` once per run (recording exposure via Flagsmith analytics) and logs the `run_completed_successfully` conversion event when a run succeeds.
+Metis evaluates `model_routing_strategy` once per run (recording exposure via Flagsmith's built-in analytics) and logs `run_completed_successfully` locally when a run succeeds (note: the Flagsmith Python server SDK does not have a custom event API).
 
 To simulate 120+ runs against your Flagsmith environment:
 
