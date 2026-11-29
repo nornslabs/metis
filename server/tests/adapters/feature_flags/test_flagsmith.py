@@ -312,7 +312,7 @@ async def test_experiment_variant_is_read_for_the_workspace_identity() -> None:
     assert [call[0] for call in client.identity_calls] == [str(workspace_id)]
 
 
-def test_sdk_factory_configures_3_second_environment_refresh(
+def test_sdk_factory_configures_1_second_environment_refresh(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, Any] = {}
@@ -326,4 +326,4 @@ def test_sdk_factory_configures_3_second_environment_refresh(
     factory()
 
     assert captured["enable_local_evaluation"] is True
-    assert captured["environment_refresh_interval_seconds"] == 3
+    assert captured["environment_refresh_interval_seconds"] == 1

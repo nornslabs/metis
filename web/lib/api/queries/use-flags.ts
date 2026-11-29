@@ -8,13 +8,13 @@ import { useWorkspaceId } from "@/lib/api/use-workspace-id";
 
 import { queryKeys } from "./keys";
 
-export const FLAGS_POLL_INTERVAL_MS = 3000;
+export const FLAGS_POLL_INTERVAL_MS = 1000;
 
 export type RuntimeFlags = {
   readonly llmEnabled: boolean;
 };
 
-/** Query options for `GET /v1/flags`: polls every 3s while visible and on window focus. */
+/** Query options for `GET /v1/flags`: polls every 1s while visible and on window focus. */
 export function flagsQueryOptions(workspaceId: string | null) {
   return {
     queryKey: queryKeys.flags(workspaceId),
