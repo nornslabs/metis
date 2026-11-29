@@ -1,0 +1,67 @@
+name: metis
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: metis-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is not set}
+      POSTGRES_DB: ${POSTGRES_DB:-metis}
+    networks:
+      - metis-network
+    volumes:
+      - metis-pgdata:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/01-vector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7.4
+    container_name: metis-redis
+    networks:
+      - metis-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  metis:
+    image: ${METIS_IMAGE:-metis:latest}
+    container_name: metis
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "3000:3000"
+      - "8000:8000"
+    networks:
+      - metis-network
+    environment:
+      MIGRATE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?is not set}@postgres:5432/${POSTGRES_DB:-metis}
+      DATABASE_URL: postgresql+asyncpg://metis_app:${APP_DB_PASSWORD:?is not set}@postgres:5432/${POSTGRES_DB:-metis}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?is not set}
+      REDIS_URL: redis://redis:6379/0
+      ENCRYPTION_MASTER_KEY: ${ENCRYPTION_MASTER_KEY:?is not set}
+      API_ORIGIN: http://localhost:8000
+      AGENT_STUB_SPECIALISTS: ${AGENT_STUB_SPECIALISTS:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  metis-pgdata:
+    name: metis-pgdata
+    driver: local
+
+networks:
+  metis-network:
+    name: metis-network
+    driver: bridge
