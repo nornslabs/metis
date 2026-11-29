@@ -64,11 +64,79 @@ uv run python -m evals.run_scoring
 
 See [`server/evals/README.md`](server/evals/README.md) for configuration, interpreting results, and adding cases.
 
-## Feature Flags
+## Feature Flags & Flagsmith Setup
 
-Metis supports runtime feature flags and kill switches via `FEATURE_FLAG_PROVIDER`:
+Metis supports runtime feature flags, kill switches, JSON remote config, and multivariate A/B experiments via `FEATURE_FLAG_PROVIDER`:
 
-- **`static`** (default): reads `FF_<KEY>` environment variables for local development and CI.
-- **`flagsmith`**: evaluates flags locally from Flagsmith using a server-side `ser.` key (`FLAGSMITH_ENVIRONMENT_KEY`).
+- **`static`** (default): reads `FF_<KEY>` environment variables for local development and CI (see [`.env.example`](.env.example)).
+- **`flagsmith`**: evaluates flags locally in-process using the Flagsmith Python SDK (polling environment updates every 1 second with analytics enabled).
 
-See [`.env.example`](.env.example) for all available `FF_*` kill switches (`FF_LLM_ENABLED`, provider switches, `FF_EXA_ENABLED`, `FF_LINEAR_ENABLED`, `FF_NOTION_ENABLED`, etc.) and remote config keys.
+### 1. Environment Configuration
+
+In `.env` (used by both local runs and `compose.yaml` services):
+
+```env
+FEATURE_FLAG_PROVIDER=flagsmith
+FLAGSMITH_ENVIRONMENT_KEY=ser.your-server-side-environment-key
+# Optional: override for self-hosted Flagsmith (must be https://, or http://localhost in development)
+FLAGSMITH_API_URL=https://edge.api.flagsmith.com/api/v1/
+```
+
+> **Note:** `FLAGSMITH_ENVIRONMENT_KEY` must be a **Server-side Environment Key** (starts with `ser.`), found in Flagsmith under **Environment → Settings → Keys → Server-side Environment Keys**. Client-side keys are rejected because Metis uses local evaluation.
+
+Restart your stack (`docker compose up`) after updating `.env`.
+
+### 2. Flagsmith Dashboard Setup
+
+Metis evaluates flags with `workspace_id` as the identity (falling back to `user_id`, or environment-level when neither is set) and sends `environment` (`APP_ENV`), `user_id` (when present), and `tier` (on LLM/rate-limit lookups) as traits for Flagsmith Segments.
+
+#### A. Kill Switches (Boolean Flags)
+
+Create these flags in Flagsmith with their default state **Enabled** (`true`). Toggling any flag off immediately blocks the corresponding capability without a redeploy (all default to `true` when unset):
+
+| Flag Name | Scope |
+| --- | --- |
+| `llm_enabled` | Master LLM kill switch (blocks runs and key validation) |
+| `llm_openai_enabled` | OpenAI (`api.openai.com`) kill switch |
+| `llm_anthropic_enabled` | Anthropic (`api.anthropic.com`) kill switch |
+| `llm_google_enabled` | Google Gemini (`generativelanguage.googleapis.com`) kill switch |
+| `llm_local_enabled` | Local LLM (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`) kill switch |
+| `exa_enabled` | Exa web research tools |
+| `sarvam_enabled` | Sarvam speech-to-text |
+| `linear_enabled` | Linear MCP tools, OAuth/exports, and Settings card |
+| `notion_enabled` | Notion MCP tools |
+
+#### B. JSON Remote Config (String/JSON Flags)
+
+Create these flags as **Enabled** with JSON string values (all default to `{}` when unset):
+
+| Flag Name | Example JSON Value | Purpose |
+| --- | --- | --- |
+| `model_routing` | `{"free": "gpt-4o-mini", "default": "gpt-4o"}` | Maps tier/purpose keys to model IDs |
+| `rate_limits` | `{"free": {"requests_per_minute": 5}, "default": {"requests_per_minute": 0}}` | Per-tier RPM limit (`0` = unlimited) |
+| `capabilities` | `{"voice_input": true}` | Workspace capability flags returned in Settings |
+| `run_budget_usd` | `{"value": 1.5}` | Overrides workspace `run_budget_usd` |
+| `max_steps` | `{"value": 25}` | Overrides workspace `max_steps` |
+
+#### C. Multivariate Model-Routing Experiment
+
+To run A/B/n experiments across model-routing strategies:
+
+1. Create an **Enabled** multivariate flag named `model_routing_strategy` with three variations (e.g., 33% / 33% / 34% split):
+   - `cost_optimized`
+   - `quality_optimized`
+   - `balanced`
+2. Create three **Enabled** JSON config flags (shaped like `model_routing`):
+   - `model_routing_cost_optimized`
+   - `model_routing_quality_optimized`
+   - `model_routing_balanced`
+
+Metis evaluates `model_routing_strategy` once per run (recording exposure via Flagsmith analytics) and logs the `run_completed_successfully` conversion event when a run succeeds.
+
+To simulate 120+ runs against your Flagsmith environment:
+
+```bash
+cd server
+FEATURE_FLAG_PROVIDER=flagsmith FLAGSMITH_ENVIRONMENT_KEY=ser.xxx \
+    uv run python scripts/simulate_experiment.py --provider flagsmith --runs 120
+```
