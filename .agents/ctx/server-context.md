@@ -22,11 +22,11 @@ All config via env, loaded into `core/config.py` (pydantic-settings). No hardcod
 | Run recovery     | `RUN_RECOVERY_INTERVAL_SECONDS` (30; 5–59), `RUN_RECOVERY_MAX_ATTEMPTS` (3), `RUN_STALL_SECONDS` (900; ≥ 300, must outlast the longest model call) |
 | Stub specialists | `AGENT_STUB_SPECIALISTS` (false): true makes every specialist a stub (no LLM calls); set only for the web e2e stack, which has no LLM key |
 | Sessions         | `SESSION_COOKIE_NAME` (default `metis_session`), `SESSION_TTL_DAYS` (30), `SESSION_IDLE_DAYS` (7; `1 ≤ idle ≤ ttl`), `COOKIE_DOMAIN` (optional), `COOKIE_SECURE` (optional; unset ⇒ `Secure` unless `APP_ENV=development`, read as `settings.secure_cookies`) |
-| Google sign-in   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (SecretStr), `GOOGLE_REDIRECT_URI`; all required unless `APP_ENV=development`, where unset ⇒ Google not offered (`settings.google_configured`) |
+| Google sign-in   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (SecretStr), `GOOGLE_REDIRECT_URI` (optional; unset ⇒ `{WEB_BASE_URL}/v1/auth/google/callback`, `settings.google_callback_url`); id and secret required unless `APP_ENV=development`, where unset ⇒ Google not offered (`settings.google_configured`) |
 | LLM prices       | `LLM_PRICES` (optional JSON: model id → `{input_per_million_usd, output_per_million_usd}`; unset ⇒ no cost recorded, there is no built-in price list) |
 | LLM call timeouts | `LLM_CALL_TIMEOUT_SECONDS` (default 60; interview, research, score, advise) and `LLM_LONG_CALL_TIMEOUT_SECONDS` (default 240; spec, plan; not below the short one); each `≥ 10`. |
 | LLM embeddings   | `LLM_EMBEDDING_MODEL` (default `text-embedding-3-small`); called with the workspace's `llm` key and `base_url`; must return 1536-dimension vectors |
-| Web app URL      | `WEB_BASE_URL` (default `http://localhost:3000`; sign-in redirects) |
+| Web app URL      | `WEB_BASE_URL` (alias `PUBLIC_BASE_URL`; default `http://localhost:3000`, rejected at startup outside `APP_ENV=development`; sign-in redirects) |
 | Key encryption   | `ENCRYPTION_MASTER_KEY`                                   |
 | Web origin       | `CORS_ORIGINS` (comma-separated, e.g. `http://localhost:3000,http://localhost:8000`) |
 | App DB role      | `APP_DB_PASSWORD` (read by migration `0004_app_role` only; gives `metis_app` LOGIN) |
