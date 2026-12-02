@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlparse
 
-from pydantic import BeforeValidator, Field, SecretStr, model_validator
+from pydantic import AliasChoices, BeforeValidator, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from metis.helpers.pricing import ModelPrice
@@ -31,7 +31,9 @@ class AppSettings:
 # Flagsmith local evaluation needs a server-side environment key.
 SERVER_KEY_PREFIX = "ser."
 
-_GOOGLE_FIELDS = ("google_client_id", "google_client_secret", "google_redirect_uri")
+_GOOGLE_FIELDS = ("google_client_id", "google_client_secret")
+GOOGLE_CALLBACK_PATH = "/v1/auth/google/callback"
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 # Plain-string secrets masked by ``Settings.__repr__``; ``SecretStr`` fields mask themselves.
 SECRET_FIELDS = frozenset({"encryption_master_key"})
 
@@ -108,7 +110,7 @@ class Settings(BaseSettings):
 
     web_base_url: str = Field(
         default="http://localhost:3000",
-        validation_alias="WEB_BASE_URL",
+        validation_alias=AliasChoices("WEB_BASE_URL", "PUBLIC_BASE_URL"),
     )
 
     # Session cookie settings
@@ -267,6 +269,11 @@ class Settings(BaseSettings):
             for name in _GOOGLE_FIELDS:
                 if getattr(self, name) is None:
                     raise ValueError(f"{name} is required outside development")
+            if urlparse(self.web_base_url).hostname in _LOCAL_HOSTS:
+                raise ValueError(
+                    "web_base_url must be the public URL outside development "
+                    "(set WEB_BASE_URL or PUBLIC_BASE_URL)"
+                )
 
         if self.session_idle_days > self.session_ttl_days:
             raise ValueError("session_idle_days must not exceed session_ttl_days")
@@ -286,8 +293,13 @@ class Settings(BaseSettings):
         return self.app_env == AppSettings.DEFAULT_APP_ENV
 
     @property
+    def google_callback_url(self) -> str:
+        """Google redirect URI: ``GOOGLE_REDIRECT_URI``, else ``WEB_BASE_URL`` + callback path."""
+        return self.google_redirect_uri or self.web_base_url.rstrip("/") + GOOGLE_CALLBACK_PATH
+
+    @property
     def google_configured(self) -> bool:
-        """Whether Google sign-in has a client id, secret and redirect URI."""
+        """Whether Google sign-in has a client id and secret (the redirect URI is derived)."""
         return all(getattr(self, name) is not None for name in _GOOGLE_FIELDS)
 
     @property
