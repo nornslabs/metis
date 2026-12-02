@@ -9,7 +9,7 @@ import { ApiError, describeError } from "@/lib/api/errors";
 import { newIdempotencyKey } from "@/lib/api/mutations/use-start-run";
 import { useRefreshScore, type RefreshKind } from "@/lib/api/mutations/use-refresh-score";
 import { useKeyGate } from "@/lib/api/queries/use-key-gate";
-import { llmBlockMessage, llmNotReadyMessage } from "@/lib/keys/readiness";
+import { KILL_SWITCH_TITLE, llmBlockMessage, llmNotReadyMessage } from "@/lib/keys/readiness";
 import { queryKeys } from "@/lib/api/queries/keys";
 import { useWorkspaceId } from "@/lib/api/use-workspace-id";
 
@@ -43,7 +43,11 @@ export function RefreshActions({ ideaId, runActive }: RefreshActionsProps) {
   const queryClient = useQueryClient();
   const workspaceId = useWorkspaceId();
   const [error, setError] = useState<string | null>(null);
-  const blocked = gate.llmBlock ? llmBlockMessage(gate.llmBlock) : null;
+  const blocked = gate.llmDisabled
+    ? KILL_SWITCH_TITLE
+    : gate.llmBlock
+      ? llmBlockMessage(gate.llmBlock)
+      : null;
   const disabled = runActive || blocked !== null || refresh.isPending;
 
   const start = (kind: RefreshKind) => {

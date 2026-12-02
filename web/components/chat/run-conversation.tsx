@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
 import { Composer } from "@/components/chat/composer";
@@ -16,6 +16,7 @@ import { RunDock } from "@/components/chat/run-dock";
 import { KeyGateNotice } from "@/components/chat/key-gate-notice";
 import { PastRunTurn } from "@/components/chat/past-run-turn";
 import { InterviewMessages } from "@/components/chat/interview-messages";
+import { StageBadge } from "@/components/chat/stage-badge";
 import { QuickReplies } from "@/components/chat/quick-replies";
 import { RunNote, StartRunButton } from "@/components/chat/run-notice";
 import { RunMessageBody } from "@/components/chat/run-message";
@@ -23,6 +24,8 @@ import { UserBubble } from "@/components/chat/user-bubble";
 import { useAnswerActions } from "@/components/chat/use-answer-actions";
 import { useRunPrompts } from "@/components/chat/use-run-prompts";
 import { useRefreshIdea, useStartRunAction, useStopRunAction } from "@/components/chat/use-run-actions";
+import { isKillSwitchRunError, isLlmBlocked, KILL_SWITCH_TITLE, showKillSwitchToast } from "@/lib/keys/readiness";
+import { usePhaseReview } from "@/lib/plan/use-plan-state";
 import { queryKeys } from "@/lib/api/queries/keys";
 import { useSTTTranscription } from "@/lib/stt/use-stt-transcription";
 import { useKeyGate } from "@/lib/api/queries/use-key-gate";
@@ -39,7 +42,7 @@ import { outputStarts } from "@/lib/events/output-starts";
 import { useRunEvents } from "@/lib/events/use-run-events";
 import { stepCounter } from "@/lib/events/work-summary";
 import { countQuestions, splitSegments } from "@/lib/interview/segments";
-import { buildInterviewThread, groupByRun } from "@/lib/interview/thread";
+import { buildInterviewThread, endsWithAgentQuestion, groupByRun } from "@/lib/interview/thread";
 import { answerSchema, pickValue, textValue, toAnswer, type AnswerFormValues } from "@/lib/schemas/answer";
 import { acceptedFor } from "@/lib/scores/decision";
 import { useReportRunBusy } from "@/lib/workspace/run-activity";
@@ -155,9 +158,16 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
   const [otherSeq, setOtherSeq] = useState<number | null>(null);
 
   const streamLost = stream === "failed";
+  const toastedKillSwitchRun = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.status === "failed" && isKillSwitchRunError(state.error) && toastedKillSwitchRun.current !== run.id) {
+      toastedKillSwitchRun.current = run.id;
+      showKillSwitchToast();
+    }
+  }, [run.id, state.status, state.error]);
   const active = isActiveStatus(state.status) && !streamLost;
   const canContinue = isTerminalStatus(state.status);
-  const canSubmitPrompt = canContinue && !starting;
+  const canSubmitPrompt = canContinue && !starting && !isLlmBlocked(gate);
   const { awaiting, question, offered, approval, advice, specReview, phaseReview, exportStep, answeredHere, mode } = useRunPrompts({
     state,
     streamLost,
@@ -166,8 +176,12 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
     answers,
     otherSeq,
   });
+  const review = usePhaseReview(idea.id);
+  useEffect(() => {
+    if (phaseReview) review.sync(run.id, phaseReview.phases);
+  }, [review, run.id, phaseReview]);
   const suggestions = useSuggestions(idea.id, advice !== null);
-  const canAnswer = question !== null && !answers.pending;
+  const canAnswer = question !== null && !answers.pending && !gate.llmDisabled;
   const starts = outputStarts(state.steps, idea.stage);
   const researcherStarted = starts.researchStarted;
   const specStarted = specReviewId !== null || starts.specStarted;
@@ -229,7 +243,7 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
       label="Reply to Metis"
       textarea={{
         ...form.register("text"),
-        disabled: question === null && !canSubmitPrompt,
+        disabled: question === null ? !canSubmitPrompt : Boolean(gate.llmDisabled),
         placeholder,
       }}
       action={question !== null || canContinue || !active ? "send" : stopping ? "stopping" : "stop"}
@@ -240,7 +254,9 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
       error={formError}
       voice={voice}
       above={
-        question !== null && offered === null ? (
+        gate.llmDisabled ? (
+          <KeyGateNotice gate={gate} includeExa={false} />
+        ) : question !== null && offered === null ? (
           <QuickReplies
             disabled={answers.pending}
             onReply={(value) => answers.answer(seq, question, { text: value, value: textValue(value, false) })}
@@ -258,13 +274,74 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
   useReportRunBusy(idea.id, mode === "busy");
   const waiting = awaiting && !answeredHere;
   const owl = waiting ? "waiting" : mode === "busy" ? "working" : "idle";
+  // Work that follows an unanswered question is part of that message, not a second one.
+  const bodyInInterview = endsWithAgentQuestion(liveInterview);
+  const bodyNode = (
+    <RunMessageBody
+      state={state}
+      text={liveText.tail}
+      streamLost={streamLost}
+      sourceCount={sourceCount}
+      retry={
+        gate.llmDisabled ? (
+          <RunNote>{KILL_SWITCH_TITLE}</RunNote>
+        ) : (
+          <StartRunButton label="Retry" pending={starting} onClick={() => start()} blocked={isLlmBlocked(gate)} />
+        )
+      }
+      outputs={
+        run.id === outputsRunId ? (
+          <OutputCards
+            ideaId={idea.id}
+            ideaTitle={idea.title}
+            runActive={active || state.status === "awaiting_user"}
+            scoringStarted={state.steps.some((step) => step.node === SCORER_NODE)}
+            researchStarted={researcherStarted}
+            specStarted={specStarted}
+            planStarted={planStarted}
+            runId={run.id}
+            runStatus={state.status}
+            phaseReview={phaseReview}
+          />
+        ) : null
+      }
+      approval={
+        <RunApprovals
+          advice={advice}
+          approval={approval}
+          specReview={specReview}
+          phaseReview={phaseReview}
+          exportStep={exportStep}
+          runId={run.id}
+          ideaId={idea.id}
+          ideaText={idea.raw_text}
+          accepted={acceptedFor(suggestions.data ?? [], advice?.scoreRunId ?? "")}
+          adviceChoices={answers.adviceChoices}
+          decisions={answers.decisions}
+          disabled={answers.pending}
+          onAdvise={(value, decision) => answers.advise(seq, value, decision)}
+          onDecide={(approved) => answers.decide(seq, approved)}
+          onOpenSpec={() => openOutput("spec")}
+          onOpenPhases={() => openOutput("plan")}
+        />
+      }
+    />
+  );
   return (
     <ConversationLayout
       idea={idea}
       owl={owl}
       sentCount={answers.sent.length + answers.decisions.length + answers.adviceChoices.length}
       scrollKey={`${state.status}:${state.steps.length}:${state.text.length}:${thread.messages.length}:${answers.decisions.length}:${answers.adviceChoices.length}:${history.length}`}
-      interview={<InterviewMessages messages={liveInterview} leads={liveText.leads} />}
+      interview={
+        <InterviewMessages
+          messages={liveInterview}
+          leads={liveText.leads}
+          trailing={bodyInInterview ? bodyNode : undefined}
+          aside={<StageBadge stage={idea.stage} />}
+          owl={owl}
+        />
+      }
       turns={
         <>
           {history.map((past) => (
@@ -295,51 +372,8 @@ export function RunConversation({ idea, run, history, outputsRunId }: RunConvers
           error={answers.error ?? stopError ?? startError}
         />
       }
-      body={
-        <RunMessageBody
-          state={state}
-          text={liveText.tail}
-          streamLost={streamLost}
-          sourceCount={sourceCount}
-          retry={<StartRunButton label="Retry" pending={starting} onClick={() => start()} blocked={gate.llmBlock !== null} />}
-          outputs={
-            run.id === outputsRunId ? (
-              <OutputCards
-                ideaId={idea.id}
-                ideaTitle={idea.title}
-                runActive={active || state.status === "awaiting_user"}
-                scoringStarted={state.steps.some((step) => step.node === SCORER_NODE)}
-                researchStarted={researcherStarted}
-                specStarted={specStarted}
-                planStarted={planStarted}
-                runId={run.id}
-                runStatus={state.status}
-                phaseReview={phaseReview}
-              />
-            ) : null
-          }
-          approval={
-            <RunApprovals
-              advice={advice}
-              approval={approval}
-              specReview={specReview}
-              phaseReview={phaseReview}
-              exportStep={exportStep}
-              runId={run.id}
-              ideaId={idea.id}
-              ideaText={idea.raw_text}
-              accepted={acceptedFor(suggestions.data ?? [], advice?.scoreRunId ?? "")}
-              adviceChoices={answers.adviceChoices}
-              decisions={answers.decisions}
-              disabled={answers.pending}
-              onAdvise={(value, decision) => answers.advise(seq, value, decision)}
-              onDecide={(approved) => answers.decide(seq, approved)}
-              onOpenSpec={() => openOutput("spec")}
-              onOpenPhases={() => openOutput("plan")}
-            />
-          }
-        />
-      }
+      body={bodyNode}
+      bodyInInterview={bodyInInterview}
     />
   );
 }
@@ -368,8 +402,10 @@ export function NoRunConversation({ idea }: { idea: Idea }) {
       }
       body={
         <div className="flex items-center gap-2">
-          <RunNote>No run yet.</RunNote>
-          <StartRunButton label="Start" pending={pending} onClick={() => start()} blocked={gate.llmBlock !== null} />
+          <RunNote>{gate.llmDisabled ? KILL_SWITCH_TITLE : "No run yet."}</RunNote>
+          {gate.llmDisabled ? null : (
+            <StartRunButton label="Start" pending={pending} onClick={() => start()} blocked={isLlmBlocked(gate)} />
+          )}
         </div>
       }
     />

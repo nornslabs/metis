@@ -1,3 +1,5 @@
+import { toast } from "sonner";
+
 import { ApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
 
@@ -10,12 +12,34 @@ export type KeyReadiness = {
   /** Null when the LLM key exists and its last test passed. */
   readonly llmBlock: LlmBlock | null;
   readonly exaMissing: boolean;
+  /** True when the `llm_enabled` kill switch is off. */
+  readonly llmDisabled?: boolean;
 };
 
 /** Opens the settings sheet on the API keys tab. A link, not `useSearchParams`, so `/` still prerenders. */
 export const KEYS_SETTINGS_HREF = "?settings=keys";
 
 export const LLM_NOT_READY_CODE = "provider.llm_not_ready";
+export const FEATURE_DISABLED_CODE = "feature.disabled";
+export const PROVIDER_NOT_CONFIGURED_CODE = "provider.not_configured";
+export const KILL_SWITCH_TITLE = "LLM feature is being developed.";
+
+/** True when the API rejected a call because a Flagsmith kill switch is off. */
+export function isKillSwitchError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === FEATURE_DISABLED_CODE;
+}
+
+/** True when a streamed/stored run error was caused by a Flagsmith kill switch. */
+export function isKillSwitchRunError(error: { code: string; message: string } | null | undefined): boolean {
+  return Boolean(error && error.code === FEATURE_DISABLED_CODE);
+}
+
+/** Shows a deduplicated toast when a Flagsmith kill switch blocks planning. */
+export function showKillSwitchToast(): void {
+  toast.error(KILL_SWITCH_TITLE, {
+    id: "kill-switch-llm-disabled",
+  });
+}
 
 const BLOCK_MESSAGES: Readonly<Record<LlmBlock, string>> = {
   not_configured: "Add an LLM key to start.",
@@ -28,8 +52,17 @@ function isLlmBlock(value: unknown): value is LlmBlock {
 }
 
 /** What the saved keys allow: whether a run may start, and whether research will be skipped. */
-export function keyReadiness(keys: ProviderKeys): KeyReadiness {
-  return { llmBlock: llmBlockOf(keys.llm), exaMissing: !keys.exa };
+export function keyReadiness(keys: ProviderKeys, llmEnabled = true): KeyReadiness {
+  return {
+    llmBlock: llmBlockOf(keys.llm),
+    exaMissing: !keys.exa,
+    ...(!llmEnabled ? { llmDisabled: true } : {}),
+  };
+}
+
+/** True when LLM calls are blocked by either the kill switch or key readiness. */
+export function isLlmBlocked(gate: KeyReadiness): boolean {
+  return Boolean(gate.llmDisabled) || gate.llmBlock !== null;
 }
 
 export function llmBlockMessage(reason: LlmBlock): string {

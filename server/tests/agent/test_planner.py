@@ -27,7 +27,9 @@ from tests.agent.planner_helpers import (
     planning_run,
     propose,
     save_existing_plan,
+    save_hld_for,
     save_plan,
+    stored_components,
     stored_dep_count,
     stored_phases,
     stored_plans,
@@ -142,6 +144,22 @@ async def test_a_dependency_cycle_is_refused_with_the_tasks_named_then_fixed(
 
     seen = llm.shown(2)
     assert "wait on each other in a loop: " in seen
+    assert len(await stored_plans(engine, run)) == 1
+    assert len(await stored_tasks(engine, run)) == len(TASKS)
+
+
+async def test_a_task_without_an_issue_brief_is_refused_with_the_missing_sections_then_fixed(
+    engine: AsyncEngine, ctx: dict[str, Any], llm: ScriptedLLM, app_sessions: Any
+) -> None:
+    run = await planning_run(engine, app_sessions)
+    thin = {**task("a", 0), "description": "Do a. Done when a works."}
+    llm.add(propose(), save_plan([thin]), save_plan())
+    await run_job(ctx, run)
+
+    await _review(engine, ctx, run, PHASES)
+
+    seen = llm.shown(2)
+    assert "`a` lacks `## Goal`, `## Requirements`, `## Acceptance criteria`" in seen
     assert len(await stored_plans(engine, run)) == 1
     assert len(await stored_tasks(engine, run)) == len(TASKS)
 
@@ -373,3 +391,57 @@ async def test_a_run_pausing_on_the_phase_review_resumes_with_linear_tools_loade
 
     assert (await stored_plans(engine, run))[0]["status"] == "draft"
     assert (await run_row(engine, run)).status == "succeeded"
+
+
+# ---------------------------------------------------------------------- HLD components
+def _with_components(*names: str | None) -> list[dict[str, Any]]:
+    return [{**t, "component": n} for t, n in zip(TASKS, names, strict=True)]
+
+
+async def test_the_planner_is_shown_the_hld_components_and_each_task_keeps_its_own(
+    engine: AsyncEngine, ctx: dict[str, Any], llm: ScriptedLLM, app_sessions: Any
+) -> None:
+    run = await planning_run(engine, app_sessions)
+    await save_hld_for(engine, app_sessions, run)
+    llm.add(propose(), save_plan(_with_components("Leads API", "web app", "Web app")))
+    await run_job(ctx, run)
+
+    await _review(engine, ctx, run, PHASES)
+
+    assert "- Leads API" in llm.shown(0) and "- Web app" in llm.shown(0)
+    assert await stored_components(engine, run) == ["Leads API", "Web app", "Web app"]
+
+
+async def test_a_task_with_an_unknown_or_missing_component_is_refused_then_fixed(
+    engine: AsyncEngine, ctx: dict[str, Any], llm: ScriptedLLM, app_sessions: Any
+) -> None:
+    run = await planning_run(engine, app_sessions)
+    await save_hld_for(engine, app_sessions, run)
+    llm.add(
+        propose(),
+        save_plan(_with_components("Leads API", "Billing", None)),
+        save_plan(_with_components("Leads API", "Web app", "Leads API")),
+    )
+    await run_job(ctx, run)
+
+    await _review(engine, ctx, run, PHASES)
+
+    seen = llm.shown(2)
+    assert (
+        "exactly one component" in seen and "`b` has 'Billing'" in seen and "`c` has None" in seen
+    )
+    assert await stored_components(engine, run) == ["Leads API", "Web app", "Leads API"]
+    assert len(await stored_plans(engine, run)) == 1
+
+
+async def test_without_an_hld_the_planner_gets_no_components_and_tasks_have_none(
+    engine: AsyncEngine, ctx: dict[str, Any], llm: ScriptedLLM, app_sessions: Any
+) -> None:
+    run = await planning_run(engine, app_sessions)
+    llm.add(propose(), save_plan(_with_components("Anything", None, None)))
+    await run_job(ctx, run)
+
+    await _review(engine, ctx, run, PHASES)
+
+    assert "give every task exactly one of these" not in llm.shown(0)
+    assert await stored_components(engine, run) == [None, None, None]

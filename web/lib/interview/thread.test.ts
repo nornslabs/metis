@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildInterviewThread, groupByRun } from "./thread";
+import { buildInterviewThread, endsWithAgentQuestion, groupByRun } from "./thread";
 
 const turn = (
   id: string,
@@ -299,5 +299,18 @@ describe("runId and groupByRun", () => {
       "3:a",
     ]);
     expect(groups.get("live")?.map((m) => m.key)).toEqual(["2:q", "2:a"]);
+  });
+});
+
+describe("endsWithAgentQuestion", () => {
+  it("is true when the last message is an unanswered question", () => {
+    const { messages } = buildInterviewThread({ runId: "run", turns: [turn("t1", "Who?", null)], interrupt: ask("Who?"), interruptSeq: 1, sent: [] });
+    expect(endsWithAgentQuestion(messages)).toBe(true);
+  });
+
+  it("is false when the last message is the user's answer or there are none", () => {
+    const { messages } = buildInterviewThread({ runId: "run", turns: [turn("t1", "Who?", "Teams")], interrupt: null, interruptSeq: 1, sent: [] });
+    expect(endsWithAgentQuestion(messages)).toBe(false);
+    expect(endsWithAgentQuestion([])).toBe(false);
   });
 });

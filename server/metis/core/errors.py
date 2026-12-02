@@ -60,6 +60,7 @@ class ErrorCode(StrEnum):
     INVITE_EXPIRED = "workspace.invite_expired"
 
     # -------------------------------------------------------------------- provider
+    FEATURE_DISABLED = "feature.disabled"
     PROVIDER_NOT_CONFIGURED = "provider.not_configured"
     PROVIDER_LLM_NOT_READY = "provider.llm_not_ready"
     PROVIDER_KEY_NOT_FOUND = "provider.key_not_found"
@@ -84,6 +85,7 @@ class ErrorCode(StrEnum):
     RUN_CANCELLED = "run.cancelled"
     RUN_EVENT_MALFORMED = "run.event_malformed"
     RUN_STEP_LIMIT_REACHED = "run.step_limit_reached"
+    RUN_TOOL_CALL_FAILED = "run.tool_call_failed"
     RUN_FAILED = "run.failed"
     RUN_RECOVERY_EXHAUSTED = "run.recovery_exhausted"
     RUN_STALLED = "run.stalled"
@@ -282,6 +284,11 @@ ERROR_CATALOG: dict[ErrorCode, ErrorSpec] = {
         retryable=False,
     ),
     # provider
+    ErrorCode.FEATURE_DISABLED: ErrorSpec(
+        status=403,
+        title="LLM feature is being developed.",
+        retryable=False,
+    ),
     ErrorCode.PROVIDER_NOT_CONFIGURED: ErrorSpec(
         status=402,
         title="Provider Not Configured",
@@ -372,6 +379,11 @@ ERROR_CATALOG: dict[ErrorCode, ErrorSpec] = {
     ErrorCode.RUN_STEP_LIMIT_REACHED: ErrorSpec(
         status=422,
         title="Run Step Limit Reached",
+        retryable=False,
+    ),
+    ErrorCode.RUN_TOOL_CALL_FAILED: ErrorSpec(
+        status=422,
+        title="Model Tool Call Failed",
         retryable=False,
     ),
     ErrorCode.RUN_FAILED: ErrorSpec(
@@ -784,6 +796,12 @@ class SecretDecryptError(MetisError):
     code: ErrorCode = ErrorCode.SECRET_DECRYPT_FAILED
 
 
+class FeatureDisabledError(MetisError):
+    """A runtime kill switch disabled the requested capability."""
+
+    code: ErrorCode = ErrorCode.FEATURE_DISABLED
+
+
 class ProviderNotConfiguredError(MetisError):
     """The workspace has no key for the provider; the user must add one."""
 
@@ -1031,6 +1049,7 @@ __all__ = [
     "MalformedEventError",
     "SecretDecryptError",
     "LlmNotReadyError",
+    "FeatureDisabledError",
     "ProviderNotConfiguredError",
     "provider_not_configured",
     "ProviderKeyNotFoundError",

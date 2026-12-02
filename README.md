@@ -1,8 +1,5 @@
 # Metis
-
-[![CI](https://github.com/heimdallabs/metis/actions/workflows/ci.yml/badge.svg)](https://github.com/heimdallabs/metis/actions/workflows/ci.yml)
-
-Metis is an agentic planning application.
+Metis is an agentic planning application that turns a raw idea into a researched, scored, and buildable plan—conducting an adaptive interview, researching competitors and market facts, scoring against a fixed rubric, and generating a spec, HLD, and Linear-ready phases and tasks.
 
 ## Structure
 
@@ -11,94 +8,41 @@ Metis is an agentic planning application.
 
 ## Prerequisites
 
-- [uv](https://docs.astral.sh/uv/) for Python package management.
-- [Node.js](https://nodejs.org/) and `npm` for the frontend.
-- [Docker](https://www.docker.com/) for local infra (Postgres, Redis).
+- [Docker](https://www.docker.com/) and Docker Compose (recommended—no local Python, Node.js, Postgres, or Redis setup required).
+- [uv](https://docs.astral.sh/uv/) (optional, only needed to run tests or scoring evals locally).
 
-## Development
+## Running with Docker (Recommended)
 
-### One command: the full stack
+Use Docker Compose to run the full stack instead of setting up services locally.
 
-`docker compose up` builds and runs every service: Postgres (pgvector),
-Redis, the API, the Arq worker, the scheduler, and the web app.
+1. Create your environment file and set `ENCRYPTION_MASTER_KEY` (and customize database passwords if desired):
 
-```bash
-docker compose up --build
-```
+   ```bash
+   cp .env.example .env
+   ```
 
-- API: `http://localhost:8000`
-- Web: `http://localhost:3000`
-- Postgres: `localhost:5432`
-- Redis: `localhost:6379`
+   You can generate a key with:
 
-A one-shot `migrate` service runs `alembic upgrade head` before the API
-starts, so the schema is always current.
+   ```bash
+   python -c "import secrets, base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+   ```
 
-Create `.env` first (`cp .env.example .env`) and fill in `AUTH_JWT_SECRET` and
-`ENCRYPTION_MASTER_KEY`. Without them, `docker compose up` stops before any
-container starts and names the missing variable. Everything else has a compose
-default (Postgres `postgres`/`postgres`, `AUTH_JWT_AUDIENCE=metis`).
+2. Build and start all services (Postgres with `pgvector`, Redis, database migrations, API, Arq workers, scheduler, and web app):
 
-#### Database Role
+   ```bash
+   docker compose up --build
+   ```
 
-PostgreSQL requires a non-superuser role for Row-Level Security (RLS) to work
-correctly. In production, `metis_app` is the dedicated role with only the
-permissions needed for the application to function. RLS policies prevent
-this role from reading or modifying other workspaces' data, even if a bug
-in the application logic attempts to bypass the workspace filter.
+   - Web: `http://localhost:3000`
+   - API: `http://localhost:8000`
 
-Migration `0004_app_role` creates `metis_app` (`NOSUPERUSER NOBYPASSRLS`) with
-DML on the `core` and `identity` schemas, plus default privileges for tables
-added there later. When `APP_DB_PASSWORD` is set while migrating, the role can
-log in with that password. In compose, `migrate` runs as the owner role and
-every other service connects as `metis_app`, so RLS applies to real requests.
-A migration that adds a new schema must grant `metis_app` on it.
+   To stop and remove volumes:
 
-Running the API outside compose with `DATABASE_URL` as `postgres` still works,
-but **superusers bypass RLS** even when it is forced. The RLS and API tests
-switch to a non-superuser role with `SET LOCAL ROLE` (see Tests). A local
-database migrated before `0004` with no `APP_DB_PASSWORD` has a `NOLOGIN`
-role; run `ALTER ROLE metis_app LOGIN PASSWORD '...'` once to use it.
+   ```bash
+   docker compose down -v
+   ```
 
-Tenant tables get isolation from one call in their migration:
-`SELECT enable_tenant_rls('<schema>.<table>'::regclass)`. It enables and forces
-RLS and adds a `tenant_isolation` policy on
-`workspace_id = app.workspace_id`. Set the workspace per transaction with
-`SELECT set_config('app.workspace_id', '<uuid>', true)`. When it is not set,
-the table returns no rows.
-
-If your local database was migrated before SHIP-262, reset it so the fixed
-helper is installed: `uv run alembic downgrade base && uv run alembic upgrade head`.
-
-To create the production role manually:
-
-```sql
-CREATE ROLE metis_app WITH LOGIN PASSWORD 'your-secure-password';
-GRANT CONNECT ON DATABASE metis TO metis_app;
-GRANT USAGE ON SCHEMA identity, ideas, research, scoring, planning,
-    integrations, memory, notifications, core TO metis_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA
-    identity, ideas, research, scoring, planning, integrations, memory,
-    notifications, core TO metis_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA identity, ideas, research, scoring,
-    planning, integrations, memory, notifications, core GRANT SELECT,
-    INSERT, UPDATE, DELETE ON TABLES TO metis_app;
-```
-
-To tear it down:
-
-```bash
-docker compose down -v
-```
-
-### Server
-
-```bash
-cd server
-uv sync
-# Set up .env from .env.example
-uv run uvicorn metis.entrypoints.api:app --reload
-```
+## Tests & Evals
 
 ### Tests
 
@@ -107,32 +51,92 @@ cd server
 uv run pytest
 ```
 
-Database and Redis tests need a migrated Postgres and a Redis. They read
-`TEST_DATABASE_URL` (default
-`postgresql+asyncpg://postgres:postgres@localhost:5432/metis`) and
-`TEST_REDIS_URL` (default `redis://localhost:6379/15`), and skip only when
-those are unreachable. Run `uv run alembic upgrade head` against the test
-database first. The RLS and identity tests create `NOLOGIN` non-superuser
-roles (`metis_rls_test`, `metis_identity_test`) and query as them, because
-superusers bypass RLS.
+Database and Redis tests use `TEST_DATABASE_URL` (default `postgresql+asyncpg://postgres:postgres@localhost:5432/metis`) and `TEST_REDIS_URL` (default `redis://localhost:6379/15`), and skip when those services are unreachable. Run `uv run alembic upgrade head` against the test database first.
 
-### Scoring evals
+### Scoring Evals
 
-A fixed set of ideas the real Scorer scores, to catch regressions when a prompt or model changes.
+Run the scoring evaluation suite against a fixed set of ideas to catch regressions when prompts or models change:
 
 ```bash
 cd server
 uv run python -m evals.run_scoring
 ```
 
-See [`server/evals/README.md`](server/evals/README.md) for the model settings, how to read the
-results and how to add a case. CI runs a recorded-model check of the harness on pull requests and
-a real-model run on demand (`.github/workflows/evals.yml`).
+See [`server/evals/README.md`](server/evals/README.md) for configuration, interpreting results, and adding cases.
 
-### Web
+## Feature Flags & Flagsmith Setup
+
+Metis supports runtime feature flags, kill switches, JSON remote config, and multivariate A/B experiments via `FEATURE_FLAG_PROVIDER`:
+
+- **`static`** (default): reads `FF_<KEY>` environment variables for local development and CI (see [`.env.example`](.env.example)).
+- **`flagsmith`**: evaluates flags locally in-process using the Flagsmith Python SDK (polling environment updates every 1 second with analytics enabled).
+
+### 1. Environment Configuration
+
+In `.env` (used by both local runs and `compose.yaml` services):
+
+```env
+FEATURE_FLAG_PROVIDER=flagsmith
+FLAGSMITH_ENVIRONMENT_KEY=ser.your-server-side-environment-key
+# Optional: override for self-hosted Flagsmith (must be https://, or http://localhost in development)
+FLAGSMITH_API_URL=https://edge.api.flagsmith.com/api/v1/
+```
+
+> **Note:** `FLAGSMITH_ENVIRONMENT_KEY` must be a **Server-side Environment Key** (starts with `ser.`), found in Flagsmith under **Environment → Settings → Keys → Server-side Environment Keys**. Client-side keys are rejected because Metis uses local evaluation.
+
+Restart your stack (`docker compose up`) after updating `.env`.
+
+### 2. Flagsmith Dashboard Setup
+
+Metis evaluates flags with `workspace_id` as the identity and sends `environment` (`APP_ENV`) — plus `tier` on LLM routing and rate-limit lookups — as traits for Flagsmith Segments.
+
+#### A. Kill Switches (Boolean Flags)
+
+Create these flags in Flagsmith with their default state **Enabled** (`true`). Toggling any flag off immediately blocks the corresponding capability without a redeploy (all default to `true` when unset):
+
+| Flag Name | Scope |
+| --- | --- |
+| `llm_enabled` | Master LLM kill switch (blocks runs and key validation) |
+| `llm_openai_enabled` | OpenAI (`api.openai.com`) kill switch |
+| `llm_anthropic_enabled` | Anthropic (`api.anthropic.com`) kill switch |
+| `llm_google_enabled` | Google Gemini (`generativelanguage.googleapis.com`) kill switch |
+| `llm_local_enabled` | Local LLM (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`) kill switch |
+| `exa_enabled` | Exa web research tools |
+| `sarvam_enabled` | Sarvam speech-to-text |
+| `linear_enabled` | Linear MCP tools, OAuth, exports, and runtime flags endpoint |
+| `notion_enabled` | Notion MCP tools |
+
+#### B. JSON Remote Config (String/JSON Flags)
+
+Create these flags as **Enabled** with JSON string values (all default to `{}` when unset):
+
+| Flag Name | Example JSON Value | Purpose |
+| --- | --- | --- |
+| `model_routing` | `{"free": "gpt-4o-mini", "default": "gpt-4o"}` | Maps `tier`, `"default"`, or `"fallback"` keys to model IDs |
+| `rate_limits` | `{"free": {"requests_per_minute": 5}, "default": {"requests_per_minute": 0}}` | Per-tier RPM limit (`0` = unlimited) |
+| `capabilities` | `{"voice_input": true}` | Workspace capabilities JSON object returned by the settings API |
+| `run_budget_usd` | `{"value": 1.5}` | Overrides workspace `run_budget_usd` |
+| `max_steps` | `{"value": 25}` | Overrides workspace `max_steps` |
+
+#### C. Multivariate Model-Routing Experiment
+
+To run A/B/n experiments across model-routing strategies:
+
+1. Create an **Enabled** multivariate flag named `model_routing_strategy` with three variations (e.g., 33% / 33% / 34% split):
+   - `cost_optimized`
+   - `quality_optimized`
+   - `balanced`
+2. Create three **Enabled** JSON config flags (shaped like `model_routing`):
+   - `model_routing_cost_optimized`
+   - `model_routing_quality_optimized`
+   - `model_routing_balanced`
+
+Metis evaluates `model_routing_strategy` once per run (recording exposure via Flagsmith's built-in analytics) and logs `run_completed_successfully` locally when a run succeeds (note: the Flagsmith Python server SDK does not have a custom event API).
+
+To simulate 120+ runs against your Flagsmith environment:
 
 ```bash
-cd web
-npm install
-npm run dev
+cd server
+FEATURE_FLAG_PROVIDER=flagsmith FLAGSMITH_ENVIRONMENT_KEY=ser.xxx \
+    uv run python scripts/simulate_experiment.py --provider flagsmith --runs 120
 ```

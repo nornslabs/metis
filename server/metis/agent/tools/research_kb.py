@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from metis.agent.llm import LLMGateway
 from metis.core.errors import MetisError, UpstreamError
 from metis.core.logging import get_logger
+from metis.helpers.dto import JsonList
 from metis.modules import research
 from metis.modules.research import NewCompetitor, NewResearchItem, ResearchItemKind
 
@@ -97,7 +98,7 @@ class ResearchFinish(BaseModel):
     no_direct_competitors: bool = Field(
         default=False, description="True when no direct competitor was found."
     )
-    needs_clarification: list[
+    needs_clarification: JsonList[
         Annotated[str, Field(min_length=1, max_length=MAX_QUESTION_LENGTH)]
     ] = Field(
         default_factory=list,
@@ -130,16 +131,24 @@ async def _embed(
     return vectors[0] if vectors else None
 
 
+async def find_kb_matches(
+    scope: ResearchScope, query: str, k: int = DEFAULT_KB_RESULTS
+) -> list[research.KbMatch]:
+    """The KB's matches for ``query`` (embedding match, else name or domain), in a short
+    transaction. Raises ``MetisError`` when the ``research`` module refuses the lookup."""
+    async with scope.session() as session:
+        embedding = await _embed(scope, session, [query])
+        return await research.kb_lookup(
+            session, scope.workspace_id, query, k, query_embedding=embedding
+        )
+
+
 def kb_lookup_tool(scope: ResearchScope) -> BaseTool:
     async def kb_lookup(query: str, k: int = DEFAULT_KB_RESULTS) -> str:
-        async with scope.session() as session:
-            embedding = await _embed(scope, session, [query])
-            try:
-                matches = await research.kb_lookup(
-                    session, scope.workspace_id, query, k, query_embedding=embedding
-                )
-            except MetisError as exc:
-                return f"The lookup was refused: {exc}"
+        try:
+            matches = await find_kb_matches(scope, query, k)
+        except MetisError as exc:
+            return f"The lookup was refused: {exc}"
         return json.dumps(
             [
                 {
