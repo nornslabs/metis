@@ -29,5 +29,5 @@ A Linear issue's description when it holds everything needed to build the task: 
 _Avoid_: ticket text, issue body
 
 **Kill switch**
-An admin-controlled runtime switch that turns an entire product capability (such as language model access) on or off across workspaces without redeploying.
+An operator-controlled capability switch (such as language model access) that turns an entire product capability on or off across workspaces.
 _Avoid_: admin toggle, flagsmith button, trial ended

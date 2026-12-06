@@ -24,17 +24,17 @@ export const FEATURE_DISABLED_CODE = "feature.disabled";
 export const PROVIDER_NOT_CONFIGURED_CODE = "provider.not_configured";
 export const KILL_SWITCH_TITLE = "LLM feature is being developed.";
 
-/** True when the API rejected a call because a Flagsmith kill switch is off. */
+/** True when the API rejected a call because a kill switch is off. */
 export function isKillSwitchError(error: unknown): boolean {
   return error instanceof ApiError && error.code === FEATURE_DISABLED_CODE;
 }
 
-/** True when a streamed/stored run error was caused by a Flagsmith kill switch. */
+/** True when a streamed/stored run error was caused by a kill switch. */
 export function isKillSwitchRunError(error: { code: string; message: string } | null | undefined): boolean {
   return Boolean(error && error.code === FEATURE_DISABLED_CODE);
 }
 
-/** Shows a deduplicated toast when a Flagsmith kill switch blocks planning. */
+/** Shows a deduplicated toast when a kill switch blocks planning. */
 export function showKillSwitchToast(): void {
   toast.error(KILL_SWITCH_TITLE, {
     id: "kill-switch-llm-disabled",

@@ -19,7 +19,6 @@ _TEST_ENV = {
     "ENCRYPTION_MASTER_KEY": "lmnZiTdYDe6qnwh5yiWxEBRCzEcA/VCxuwBHAhzWnok=",
     "DATABASE_URL": "postgresql+asyncpg://metis_app:test@localhost:5432/metis",
     "REDIS_URL": "redis://localhost:6379/0",
-    "FEATURE_FLAG_PROVIDER": "static",
 }
 
 
