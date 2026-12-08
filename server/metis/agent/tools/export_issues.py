@@ -231,6 +231,7 @@ async def _write_links(
                         task_id=str(task.id),
                         attempt=attempt,
                     )
+                last_exc = None
                 break
             except UpstreamError as exc:
                 reason = failure_reason(exc)
@@ -283,7 +284,7 @@ async def _ensure_labels(
     skipped = False
     for name in labels_to_create(used, existing):
         # Retry on rate-limited errors
-        last_exc: UpstreamError | None = None
+        created = False
         for attempt in range(_MAX_RETRIES + 1):
             try:
                 # The MCP adapter hands a tool's error back as text, so an answer without an id
@@ -293,10 +294,10 @@ async def _ensure_labels(
                 )
                 if attempt > 0:
                     logger.info("export.label_created_after_retry", label=name, attempt=attempt)
+                created = True
                 break
             except UpstreamError as exc:
                 reason = failure_reason(exc)
-                last_exc = exc
                 if reason is FailureReason.RATE_LIMITED and attempt < _MAX_RETRIES:
                     delay = _BASE_RETRY_DELAY * (2**attempt)
                     logger.warning(
@@ -310,12 +311,11 @@ async def _ensure_labels(
                     continue
                 if _stops(exc):
                     raise
-                skipped = True
                 break
 
-        if last_exc is not None and failure_reason(last_exc) is FailureReason.RATE_LIMITED:
-            # All retries exhausted for rate limit
+        if not created:
             skipped = True
+            continue
 
         usable[name.casefold()] = name
         logger.info("export.label_created")
