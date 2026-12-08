@@ -11,6 +11,7 @@ four small adapter functions at the bottom, so a mismatch with the real server i
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,6 +29,7 @@ from metis.agent.tools.export_project import (
     project_description,
 )
 from metis.agent.tools.mcp import McpRunContext
+from metis.core.errors import UpstreamError
 from metis.core.events import RunEventType, publish
 from metis.core.logging import get_logger
 from metis.helpers.http import FailureReason, provider_error
@@ -43,6 +45,9 @@ ITEM_PROJECT = "project"
 ITEM_MILESTONE = "milestone"
 ITEM_HLD = "hld"
 _PROVIDER = IntegrationProvider.LINEAR
+# Retry config for rate-limited requests
+_MAX_RETRIES = 3
+_BASE_RETRY_DELAY = 2.0  # seconds
 
 logger = get_logger(__name__)
 
@@ -212,19 +217,50 @@ async def save_item(
     local_kind: LocalKind,
     local_id: UUID,
 ) -> SavedItem:
-    """Call the write tool, then commit the ref before returning (the next call comes after)."""
-    saved = parse_saved_item(await call_tool(tools, tool_name, arguments, local_kind.value))
-    async with context.open_session(context.workspace_id) as session:
-        await integrations.save_external_ref(
-            session,
-            context.workspace_id,
-            _PROVIDER,
-            local_kind,
-            local_id,
-            saved.external_id,
-            saved.external_url,
-        )
-    return saved
+    """Call the write tool, then commit the ref before returning (the next call comes after).
+    Retries on rate-limited errors with exponential backoff.
+    """
+    last_exc: UpstreamError | None = None
+    for attempt in range(_MAX_RETRIES + 1):
+        try:
+            saved = parse_saved_item(await call_tool(tools, tool_name, arguments, local_kind.value))
+            if attempt > 0:
+                logger.info(
+                    "export.item_saved_after_retry",
+                    item=local_kind.value,
+                    id=str(local_id),
+                    attempt=attempt,
+                )
+            async with context.open_session(context.workspace_id) as session:
+                await integrations.save_external_ref(
+                    session,
+                    context.workspace_id,
+                    _PROVIDER,
+                    local_kind,
+                    local_id,
+                    saved.external_id,
+                    saved.external_url,
+                )
+            return saved
+        except UpstreamError as exc:
+            reason = failure_reason(exc)
+            last_exc = exc
+            if reason is FailureReason.RATE_LIMITED and attempt < _MAX_RETRIES:
+                delay = _BASE_RETRY_DELAY * (2**attempt)
+                logger.warning(
+                    "export.item_rate_limited_retry",
+                    item=local_kind.value,
+                    id=str(local_id),
+                    attempt=attempt + 1,
+                    max_retries=_MAX_RETRIES,
+                    delay=delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            raise
+
+    assert last_exc is not None
+    raise last_exc
 
 
 _ARG_ALIASES: dict[str, tuple[str, ...]] = {

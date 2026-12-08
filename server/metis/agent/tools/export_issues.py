@@ -14,6 +14,7 @@ is recorded. Linear's argument shapes live in the small adapter functions at the
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -62,6 +63,9 @@ _STOPPING_REASONS = frozenset(
     {FailureReason.UNREACHABLE, FailureReason.TIMEOUT, FailureReason.RATE_LIMITED}
 )
 _PROVIDER = IntegrationProvider.LINEAR
+# Retry config for rate-limited requests
+_MAX_RETRIES = 3
+_BASE_RETRY_DELAY = 2.0  # seconds
 
 logger = get_logger(__name__)
 
@@ -149,21 +153,47 @@ async def _write_issue(
     tally: ExportTally,
 ) -> tuple[bool, UpstreamError | None]:
     """Save one issue. Returns whether it was saved and, when Linear stopped answering, the
-    error that ends the step. A failure of this one issue is recorded in the tally."""
+    error that ends the step. A failure of this one issue is recorded in the tally.
+    Retries on rate-limited errors with exponential backoff.
+    """
     parent_id = issue_ids.get(task.parent_task_id) if task.parent_task_id is not None else None
     if task.parent_task_id is not None and parent_id is None:
         tally.failed.append(_failed(ITEM_ISSUE, task, REASON_SKIPPED))
         return False, None
     arguments = _issue_args(source, task, inputs, parent_id)
-    try:
-        saved = await save_item(context, tools, SAVE_ISSUE, arguments, LocalKind.TASK, task.id)
-    except UpstreamError as exc:
-        tally.failed.append(_failed(ITEM_ISSUE, task, failure_reason(exc).value))
-        return False, exc if _stops(exc) else None
-    issue_ids[task.id] = saved.external_id
-    tally.record(action_of(inputs.existing))
-    logger.info("export.issue_saved", action=action_of(inputs.existing))
-    return True, None
+
+    # Retry on rate-limited errors
+    last_exc: UpstreamError | None = None
+    for attempt in range(_MAX_RETRIES + 1):
+        try:
+            saved = await save_item(context, tools, SAVE_ISSUE, arguments, LocalKind.TASK, task.id)
+            if attempt > 0:
+                logger.info("export.issue_saved_after_retry", task_id=str(task.id), attempt=attempt)
+            issue_ids[task.id] = saved.external_id
+            tally.record(action_of(inputs.existing))
+            logger.info("export.issue_saved", action=action_of(inputs.existing))
+            return True, None
+        except UpstreamError as exc:
+            reason = failure_reason(exc)
+            last_exc = exc
+            if reason is FailureReason.RATE_LIMITED and attempt < _MAX_RETRIES:
+                delay = _BASE_RETRY_DELAY * (2**attempt)
+                logger.warning(
+                    "export.issue_rate_limited_retry",
+                    task_id=str(task.id),
+                    attempt=attempt + 1,
+                    max_retries=_MAX_RETRIES,
+                    delay=delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            tally.failed.append(_failed(ITEM_ISSUE, task, reason.value))
+            return False, exc if _stops(exc) else None
+
+    # Should not reach here, but for type safety
+    assert last_exc is not None
+    tally.failed.append(_failed(ITEM_ISSUE, task, failure_reason(last_exc).value))
+    return False, last_exc if _stops(last_exc) else None
 
 
 async def _write_links(
@@ -176,7 +206,8 @@ async def _write_links(
     done: int,
 ) -> UpstreamError | None:
     """One ``save_issue`` per task with blockers, naming the blockers that have an issue. A
-    blocker without an issue is skipped and recorded."""
+    blocker without an issue is skipped and recorded. Retries on rate-limited errors.
+    """
     sent_before = tally.links
     for task in tasks:
         if not task.blocked_by:
@@ -186,15 +217,47 @@ async def _write_links(
             tally.failed.append(_failed(ITEM_LINK, task, REASON_SKIPPED))
         if task.id not in issue_ids or not blockers:
             continue
-        try:
-            await call_tool(
-                tools, SAVE_ISSUE, _links_args(issue_ids[task.id], blockers), ITEM_LINKS
-            )
-        except UpstreamError as exc:
-            tally.failed.append(_failed(ITEM_LINK, task, failure_reason(exc).value))
-            if _stops(exc):
-                return exc
+
+        # Retry on rate-limited errors
+        last_exc: UpstreamError | None = None
+        for attempt in range(_MAX_RETRIES + 1):
+            try:
+                await call_tool(
+                    tools, SAVE_ISSUE, _links_args(issue_ids[task.id], blockers), ITEM_LINKS
+                )
+                if attempt > 0:
+                    logger.info(
+                        "export.links_saved_after_retry",
+                        task_id=str(task.id),
+                        attempt=attempt,
+                    )
+                last_exc = None
+                break
+            except UpstreamError as exc:
+                reason = failure_reason(exc)
+                last_exc = exc
+                if reason is FailureReason.RATE_LIMITED and attempt < _MAX_RETRIES:
+                    delay = _BASE_RETRY_DELAY * (2**attempt)
+                    logger.warning(
+                        "export.links_rate_limited_retry",
+                        task_id=str(task.id),
+                        attempt=attempt + 1,
+                        max_retries=_MAX_RETRIES,
+                        delay=delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                tally.failed.append(_failed(ITEM_LINK, task, reason.value))
+                if _stops(exc):
+                    return exc
+                break
+
+        if last_exc is not None and failure_reason(last_exc) is not FailureReason.RATE_LIMITED:
             continue
+        if last_exc is not None and failure_reason(last_exc) is FailureReason.RATE_LIMITED:
+            # All retries exhausted for rate limit
+            return last_exc
+
         tally.links += len(blockers)
     sent = tally.links - sent_before
     if sent:
@@ -208,7 +271,8 @@ async def _ensure_labels(
 ) -> dict[str, str]:
     """Make the labels the tasks use exist on the team. Returns the labels issues may carry,
     lower-cased name to Linear's spelling; a label that cannot be made is left out and the user
-    gets one notice."""
+    gets one notice. Retries on rate-limited errors.
+    """
     used = sorted({label for task in tasks for label in task.labels})
     if not used:
         return {}
@@ -219,17 +283,40 @@ async def _ensure_labels(
     usable = {name.casefold(): name for name in existing}
     skipped = False
     for name in labels_to_create(used, existing):
-        try:
-            # The MCP adapter hands a tool's error back as text, so an answer without an id
-            # (what a created label always carries) means the label was not made.
-            parse_saved_item(
-                await call_tool(tools, CREATE_LABEL, label_args(name, team_id), "label")
-            )
-        except UpstreamError as exc:
-            if _stops(exc):
-                raise
+        # Retry on rate-limited errors
+        created = False
+        for attempt in range(_MAX_RETRIES + 1):
+            try:
+                # The MCP adapter hands a tool's error back as text, so an answer without an id
+                # (what a created label always carries) means the label was not made.
+                parse_saved_item(
+                    await call_tool(tools, CREATE_LABEL, label_args(name, team_id), "label")
+                )
+                if attempt > 0:
+                    logger.info("export.label_created_after_retry", label=name, attempt=attempt)
+                created = True
+                break
+            except UpstreamError as exc:
+                reason = failure_reason(exc)
+                if reason is FailureReason.RATE_LIMITED and attempt < _MAX_RETRIES:
+                    delay = _BASE_RETRY_DELAY * (2**attempt)
+                    logger.warning(
+                        "export.label_rate_limited_retry",
+                        label=name,
+                        attempt=attempt + 1,
+                        max_retries=_MAX_RETRIES,
+                        delay=delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                if _stops(exc):
+                    raise
+                break
+
+        if not created:
             skipped = True
             continue
+
         usable[name.casefold()] = name
         logger.info("export.label_created")
     if skipped:
