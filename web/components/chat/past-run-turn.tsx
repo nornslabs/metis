@@ -10,7 +10,7 @@ import { outputStarts } from "@/lib/events/output-starts";
 import { isActiveStatus } from "@/lib/events/reducer";
 import { useRunEvents } from "@/lib/events/use-run-events";
 import { countQuestions, splitSegments } from "@/lib/interview/segments";
-import type { InterviewMessage } from "@/lib/interview/thread";
+import { endsWithAgentQuestion, type InterviewMessage } from "@/lib/interview/thread";
 
 type Idea = components["schemas"]["Idea"];
 type RunView = components["schemas"]["RunView"];
@@ -34,32 +34,40 @@ export function PastRunTurn({ idea, run, interview, showOutputs }: PastRunTurnPr
   const { state, stream } = useRunEvents(run.id, run);
   const streamLost = stream === "failed";
   const { leads, tail } = splitSegments(state.segments, countQuestions(interview));
+  const body = (
+    <RunMessageBody
+      state={state}
+      text={tail}
+      streamLost={streamLost}
+      sourceCount={null}
+      retry={null}
+      outputs={
+        showOutputs ? (
+          <OutputCards
+            ideaId={idea.id}
+            ideaTitle={idea.title}
+            runActive={isActiveStatus(state.status)}
+            {...outputStarts(state.steps, idea.stage)}
+            runId={run.id}
+            runStatus={state.status}
+            phaseReview={null}
+          />
+        ) : null
+      }
+    />
+  );
+  const merged = endsWithAgentQuestion(interview);
   return (
     <>
       {run.user_prompt ? <UserBubble text={run.user_prompt} /> : null}
-      <InterviewMessages messages={interview} leads={leads} />
-      <AgentMessage>
-        <RunMessageBody
-          state={state}
-          text={tail}
-          streamLost={streamLost}
-          sourceCount={null}
-          retry={null}
-          outputs={
-            showOutputs ? (
-              <OutputCards
-                ideaId={idea.id}
-                ideaTitle={idea.title}
-                runActive={isActiveStatus(state.status)}
-                {...outputStarts(state.steps, idea.stage)}
-                runId={run.id}
-                runStatus={state.status}
-                phaseReview={null}
-              />
-            ) : null
-          }
-        />
-      </AgentMessage>
+      {merged ? (
+        <InterviewMessages messages={interview} leads={leads} trailing={body} />
+      ) : (
+        <>
+          <InterviewMessages messages={interview} leads={leads} />
+          <AgentMessage>{body}</AgentMessage>
+        </>
+      )}
     </>
   );
 }

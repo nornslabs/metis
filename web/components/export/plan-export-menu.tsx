@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { describeError } from "@/lib/api/errors";
 import { downloadPlanMarkdown } from "@/lib/api/export-markdown";
+import { useFlags } from "@/lib/api/queries/use-flags";
 import { useLinearStatus } from "@/lib/api/queries/use-integrations";
 import { useRuns } from "@/lib/api/queries/use-runs";
 import { isActiveStatus } from "@/lib/events/reducer";
@@ -28,6 +29,7 @@ interface PlanExportMenuProps {
 /** Export for the Plan pane: the plan as Markdown, a share link, and the Linear export. */
 export function PlanExportMenu({ ideaId, hasTasks }: PlanExportMenuProps) {
   const { status: linear } = useLinearStatus();
+  const { linearEnabled } = useFlags();
   const runs = useRuns(ideaId);
   const exporter = useStartExport(ideaId);
   const newest = runs.data?.at(-1);
@@ -35,6 +37,7 @@ export function PlanExportMenu({ ideaId, hasTasks }: PlanExportMenuProps) {
     hasPlan: hasTasks,
     linear,
     runActive: newest !== undefined && isActiveStatus(newest.status),
+    linearEnabled,
   });
 
   const download = () =>

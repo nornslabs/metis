@@ -485,7 +485,12 @@ class TestSessionSettings:
     def test_cookie_secure_defaults_to_not_development(
         self, app_env: str, override: bool | None, expected: bool
     ) -> None:
-        settings = self._settings(app_env=app_env, cookie_secure=override)
+        extra = (
+            {}
+            if app_env == "development"
+            else {"web_base_url": "https://app.metis.test"}
+        )
+        settings = self._settings(app_env=app_env, cookie_secure=override, **extra)
 
         assert settings.secure_cookies is expected
 

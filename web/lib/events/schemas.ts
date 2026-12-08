@@ -24,6 +24,7 @@ export const RUN_EVENT_TYPES = [
   "score",
   "export_progress",
   "export_finished",
+  "gate",
 ] as const;
 
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
@@ -192,6 +193,10 @@ export const interruptSchema = z
 
 const nodeSchema = z.object({ node: z.string() });
 
+export const gateDecisionSchema = z.enum(["passed", "retried", "skipped"]);
+
+export type GateDecision = z.infer<typeof gateDecisionSchema>;
+
 const payloadSchemas = {
   run_status: z
     .object({ status: runStatusSchema, error: runErrorSchema.optional() })
@@ -241,6 +246,20 @@ const payloadSchemas = {
       updated,
       links,
     })),
+  gate: z
+    .object({
+      specialist: z.string(),
+      gate: z.string(),
+      decision: gateDecisionSchema,
+      reason: z.string(),
+    })
+    .transform(({ specialist, gate, decision, reason }) => ({
+      type: "gate" as const,
+      specialist,
+      gate,
+      decision,
+      reason,
+    })),
 } satisfies Record<RunEventType, z.ZodType>;
 
 export type RunEvent = {
@@ -251,7 +270,9 @@ const envelopeSchema = z.object({
   run_id: z.string(),
   type: z.string(),
   data: z.unknown(),
-  ts: z.string(),
+  // Optional: the frame that closes a finished run whose stream is gone may carry no timestamp, and a
+  // dropped frame would leave the source reconnecting forever.
+  ts: z.string().optional(),
 });
 
 /** The note shown when the run waits on a question this page cannot read. */

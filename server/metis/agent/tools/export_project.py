@@ -9,7 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-MAX_NAME_CHARS = 255
+from metis.modules.ideas import MAX_PROJECT_NAME_LENGTH
+
+# Linear refuses a project name over 80 characters (400 "name must be shorter than or equal to 80
+# characters"); ``ideas`` owns that limit. Milestone and issue names are cut at the same limit
+# until Linear's own are known.
+MAX_PROJECT_NAME_CHARS = MAX_PROJECT_NAME_LENGTH
+MAX_NAME_CHARS = MAX_PROJECT_NAME_LENGTH
 MAX_DESCRIPTION_CHARS = 4_000
 MAX_SPEC_SUMMARY_CHARS = 600
 ELLIPSIS = "…"
@@ -31,13 +37,28 @@ def cut(text: str, limit: int) -> str:
     return text[: limit - len(ELLIPSIS)].rstrip() + ELLIPSIS
 
 
+HLD_TITLE_SUFFIX = " HLD"
+
+
+def hld_title(project_name: str) -> str:
+    """``<project name> HLD`` within Linear's name limit (the suffix is always kept)."""
+    return cut_at_word(project_name, MAX_NAME_CHARS - len(HLD_TITLE_SUFFIX)) + HLD_TITLE_SUFFIX
+
+
 def idea_url(web_base_url: str, idea_id: UUID) -> str:
     """Where the idea lives in the Metis web app."""
     return f"{web_base_url.rstrip('/')}/ideas/{idea_id}"
 
 
-def project_name(idea_title: str) -> str:
-    return cut(idea_title, MAX_NAME_CHARS)
+def cut_at_word(text: str, limit: int) -> str:
+    """``text`` stripped and cut to at most ``limit`` characters at a word boundary, no ellipsis
+    (a project name reads better short than trailing off)."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    boundary = head.rfind(" ")
+    return (head[:boundary] if boundary > 0 else head).rstrip(" -–—:,;.")
 
 
 def spec_summary(spec_text: str) -> str:

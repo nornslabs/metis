@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from metis.modules.identity.dto.flags import FlagsResponse
 from metis.modules.identity.dto.members import MemberRole, NewMember
 from metis.modules.identity.dto.provider_keys import (
     ALLOW_LOCAL_HTTP,
@@ -39,6 +40,7 @@ from metis.modules.identity.dto.workspaces import (
 )
 
 __all__ = [
+    "FlagsResponse",
     "KeyReadiness",
     "ALLOW_LOCAL_HTTP",
     "CreateWorkspaceRequest",

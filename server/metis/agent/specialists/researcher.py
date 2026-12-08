@@ -20,6 +20,8 @@ open while the loop runs: the Exa key is read first in its own short one.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
@@ -30,13 +32,27 @@ from pydantic import ValidationError
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from metis.adapters.feature_flags import build_feature_flag_provider
+from metis.agent.gate import GateRefusal, build_gate_context
 from metis.agent.llm import LLMGateway
-from metis.agent.prompts import load_prompt
-from metis.agent.specialists.base import build_react_specialist, finished_call_args
+from metis.agent.prompts import load_specialist_prompt
+from metis.agent.specialists.base import (
+    ToolInvocationLimitError,
+    build_react_specialist,
+    finished_call_args,
+)
 from metis.agent.specialists.stubs import SpecialistNode
 from metis.agent.state import MetisState
 from metis.agent.supervisor import Specialist
+from metis.agent.tools.exa import PROVIDER as EXA_PROVIDER
 from metis.agent.tools.exa import ExaCallBudget, exa_tools_for, open_exa_tools, with_call_cap
+from metis.agent.tools.research_gates import (
+    CallMemory,
+    kb_lookup_for,
+    load_run_knowledge,
+    with_kb_matches,
+    with_research_gate,
+)
 from metis.agent.tools.research_kb import (
     FINISH_RESEARCH,
     MAX_CLARIFICATION_QUESTIONS,
@@ -46,9 +62,11 @@ from metis.agent.tools.research_kb import (
     open_run_snapshot,
     research_tools,
 )
-from metis.core.errors import ErrorCode
+from metis.core.config import get_settings
+from metis.core.errors import ErrorCode, UpstreamError
 from metis.core.events import RunEventType
 from metis.core.logging import get_logger
+from metis.core.ports import FeatureFlagProvider, FlagContext
 from metis.helpers.http import ClientFactory
 from metis.modules import ideas, research
 from metis.modules.ideas import RunKind, Stage
@@ -63,6 +81,11 @@ STEP_LIMIT = 80
 SUMMARY_LIMIT = 4_000
 NOTICE_SKIPPED_NO_EXA = "research.skipped_no_exa"
 NOTICE_SKIPPED_NO_EXA_TEXT = "Research is skipped: Exa isn't set up."
+NOTICE_PARTIAL_EXA_LOST = "research.partial_exa_lost"
+NOTICE_PARTIAL_EXA_LOST_TEXT = (
+    "Web search stopped part-way, so research is incomplete. Continuing with what was found."
+)
+EXA_LOST_SUMMARY = "Research stopped early: web search failed part-way. Findings may be incomplete."
 NO_COMPETITORS_NOTE = "No direct competitors found."
 NO_SUMMARY = "Research ended without a summary."
 CAP_MESSAGE = (
@@ -78,8 +101,11 @@ def build_researcher(
     open_session: SessionOpener,
     redis: Redis,
     make_exa_client: ClientFactory,
+    flags: FeatureFlagProvider | None = None,
 ) -> SpecialistNode:
     """The Researcher node for one run."""
+    _flags = flags or build_feature_flag_provider(get_settings())
+    settings = get_settings()
 
     async def node(state: MetisState) -> dict[str, Any]:
         scope = ResearchScope(
@@ -89,6 +115,21 @@ def build_researcher(
             open_session=open_session,
             gateway=gateway,
         )
+        flag_context = FlagContext(
+            workspace_id=scope.workspace_id,
+            environment=settings.app_env,
+            custom_attributes={},
+        )
+        if not await _flags.is_enabled("exa_enabled", flag_context, default=True):
+            logger.info("research.skipped_exa_disabled")
+            get_stream_writer()(
+                {
+                    "type": RunEventType.NOTICE.value,
+                    "code": NOTICE_SKIPPED_NO_EXA,
+                    "text": "Research is skipped: the exa_enabled kill switch is off.",
+                }
+            )
+            return _finish_node(state, {"research_skipped": True})
         if await _exa_key_missing(scope):
             logger.info("research.skipped_no_exa")
             get_stream_writer()(
@@ -104,11 +145,16 @@ def build_researcher(
             logger.info("research.already_closed")
             return _finish_node(state, {"stage": Stage.SCORING})
         budget = ExaCallBudget(redis, scope.run_id, MAX_EXA_CALLS)
-        messages = await _research(scope, redis, make_exa_client, budget)
-        if messages is None:
+        outcome = await _research(scope, redis, make_exa_client, budget)
+        if outcome.end is _LoopEnd.EXA_LOST:
+            return await _close_partial(state, scope)
+        if outcome.end is _LoopEnd.STEP_LIMIT:
             logger.warning("research.step_limit_reached")
             return _finish_node(state, {"last_error": ErrorCode.RUN_STEP_LIMIT_REACHED.value})
-        finish = _finish_args(messages)
+        if outcome.end is _LoopEnd.TOOL_CALL_FAILED:
+            logger.warning("research.tool_call_failed")
+            return _finish_node(state, {"last_error": ErrorCode.RUN_TOOL_CALL_FAILED.value})
+        finish = _finish_args(outcome.messages)
         rounds = state.get("clarification_rounds", 0)
         if (
             finish.needs_clarification
@@ -134,36 +180,96 @@ def build_researcher(
     return node
 
 
+class _LoopEnd(StrEnum):
+    FINISHED = "finished"
+    STEP_LIMIT = "step_limit"
+    TOOL_CALL_FAILED = "tool_call_failed"
+    EXA_LOST = "exa_lost"
+
+
+@dataclass(frozen=True)
+class _LoopOutcome:
+    """How the research loop ended; ``messages`` are set only when it ``FINISHED``."""
+
+    end: _LoopEnd
+    messages: Sequence[AnyMessage] = ()
+
+
 async def _research(
     scope: ResearchScope, redis: Redis, make_exa_client: ClientFactory, budget: ExaCallBudget
-) -> list[AnyMessage] | None:
-    """The loop's messages, or ``None`` when it hit its step limit.
+) -> _LoopOutcome:
+    """Run the loop inside the Exa session.
 
-    The limit is caught inside the Exa session: ``open_mcp_session`` turns any exception that
-    leaves its block into ``UpstreamError``, which would hide ``GraphRecursionError``.
+    The step limit, tool-call limit, and a lost Exa (not another provider's failure) are caught
+    inside the session, so they end it cleanly. Exa failing at connect, or before the loop saved
+    anything, still raises ``UpstreamError``.
     """
     async with scope.session() as session:
         credentials = await get_key_for_use(session, scope.workspace_id, ProviderKind.EXA)
         model = await scope.gateway.chat_model(session, PURPOSE)
         seed = await _seed(session, scope)
+        gates = await build_gate_context(scope.gateway, session, redis, scope.run_id)
     async with open_exa_tools(
         credentials.api_key, scope.run_id, redis, make_exa_client
     ) as exa_tools:
-        exa = with_call_cap(
+        capped = with_call_cap(
             exa_tools_for(Specialist.RESEARCHER.value, exa_tools), budget, limit_message=CAP_MESSAGE
         )
+        exa = with_research_gate(
+            capped,
+            budget=budget,
+            memory=CallMemory(redis, scope.run_id),
+            context=with_kb_matches(gates, kb_lookup_for(scope)),
+            load_knowledge=lambda: load_run_knowledge(scope),
+            limit_message=CAP_MESSAGE,
+        )
         loop = build_react_specialist(
-            load_prompt(PROMPT),
+            load_specialist_prompt(PROMPT),
             [*exa, *research_tools(scope)],
             model,
             step_limit=STEP_LIMIT,
             finish_tools={FINISH_RESEARCH},
+            refusals=(GateRefusal,),
         )
         try:
             result = await loop.ainvoke({"messages": [HumanMessage(content=seed)]})
         except GraphRecursionError:
-            return None
-    return list(result["messages"])
+            return _LoopOutcome(_LoopEnd.STEP_LIMIT)
+        except ToolInvocationLimitError:
+            return _LoopOutcome(_LoopEnd.TOOL_CALL_FAILED)
+        except UpstreamError as exc:
+            if not _is_exa_failure(exc) or not await _has_findings(scope):
+                raise
+            logger.warning("research.exa_lost", reason=(exc.meta or {}).get("reason"))
+            return _LoopOutcome(_LoopEnd.EXA_LOST)
+    return _LoopOutcome(_LoopEnd.FINISHED, tuple(result["messages"]))
+
+
+def _is_exa_failure(exc: UpstreamError) -> bool:
+    """Whether ``exc`` is Exa failing; the LLM gateway raises ``UpstreamError`` too."""
+    return (exc.meta or {}).get("provider") == EXA_PROVIDER
+
+
+async def _has_findings(scope: ResearchScope) -> bool:
+    """Whether this run's snapshot holds a competitor or a research item."""
+    async with scope.session() as session:
+        snapshot = await open_run_snapshot(session, scope)
+        saved = await research.get_snapshot(session, scope.workspace_id, snapshot.id)
+    return bool(saved.items or saved.competitors)
+
+
+async def _close_partial(state: MetisState, scope: ResearchScope) -> dict[str, Any]:
+    """Close the snapshot with what was found, tell the user it is incomplete, go on to scoring."""
+    get_stream_writer()(
+        {
+            "type": RunEventType.NOTICE.value,
+            "code": NOTICE_PARTIAL_EXA_LOST,
+            "text": NOTICE_PARTIAL_EXA_LOST_TEXT,
+        }
+    )
+    async with scope.session() as session:
+        await _close(session, scope, ResearchFinish(summary=EXA_LOST_SUMMARY))
+    return _finish_node(state, {"stage": Stage.SCORING})
 
 
 async def _exa_key_missing(scope: ResearchScope) -> bool:

@@ -28,6 +28,7 @@ TOOLS = (
     "create_issue_label",
     "save_project",
     "save_milestone",
+    "save_document",
     "save_issue",
 )
 PHASE_NAMES = ["Foundations", "Core", "Launch"]
@@ -60,6 +61,7 @@ async def export_run(
     confirm: bool = True,
     sub: str = "ada",
     plan_input: planning.PlanInput | None = None,
+    hld_md: str | None = None,
 ) -> QueuedRun:
     """A queued run on an idea at ``planning`` with a confirmed spec and (by default) a saved
     draft plan of three phases, three tasks and two blocked-by links."""
@@ -73,6 +75,18 @@ async def export_run(
                 idea_id,
                 NewSpecVersion(content_md="## Problem\n\nLeads get lost.", source=SpecSource.AGENT),
             )
+            if hld_md is not None:
+                await ideas.save_spec_hld(
+                    session,
+                    run.workspace_id,
+                    idea_id,
+                    ideas.NewSpecHld(
+                        spec_version_number=1,
+                        spec_hash=ideas.spec_hash("## Problem\n\nLeads get lost."),
+                        build_language="Python",
+                        content_md=hld_md,
+                    ),
+                )
             await ideas.confirm_spec(session, run.workspace_id, idea_id, 1)
             overview = await ideas.get_spec_overview(session, run.workspace_id, idea_id)
             if plan:
@@ -108,15 +122,23 @@ async def owner_of(engine: AsyncEngine, run: QueuedRun) -> UUID:
 
 
 async def approval(
-    engine: AsyncEngine, run: QueuedRun, *, approved: bool, plan_version: int = 1
+    engine: AsyncEngine,
+    run: QueuedRun,
+    *,
+    approved: bool,
+    plan_version: int = 1,
+    project_name: str | None = None,
 ) -> dict[str, Any]:
     """The resume value the API sends for an export approval: it stamps ``decided_by`` and the
     plan version the preview showed (a fresh plan is version 1)."""
-    return {
+    value: dict[str, Any] = {
         "approved": approved,
         "decided_by": str(await owner_of(engine, run)),
         "plan_version": plan_version,
     }
+    if project_name is not None:
+        value["project_name"] = project_name
+    return value
 
 
 async def bump_plan_version(engine: AsyncEngine, run: QueuedRun) -> None:
