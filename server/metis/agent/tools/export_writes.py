@@ -225,7 +225,12 @@ async def save_item(
         try:
             saved = parse_saved_item(await call_tool(tools, tool_name, arguments, local_kind.value))
             if attempt > 0:
-                logger.info("export.item_saved_after_retry", item=local_kind.value, id=str(local_id), attempt=attempt)
+                logger.info(
+                    "export.item_saved_after_retry",
+                    item=local_kind.value,
+                    id=str(local_id),
+                    attempt=attempt,
+                )
             async with context.open_session(context.workspace_id) as session:
                 await integrations.save_external_ref(
                     session,

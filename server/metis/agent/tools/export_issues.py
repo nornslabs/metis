@@ -14,11 +14,11 @@ is recorded. Linear's argument shapes live in the small adapter functions at the
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-import asyncio
 from langchain_core.tools import BaseTool
 
 from metis.agent.tools.export_issue import (
@@ -42,7 +42,7 @@ from metis.agent.tools.mcp import McpRunContext
 from metis.core.errors import UpstreamError
 from metis.core.events import RunEventType, publish
 from metis.core.logging import get_logger
-from metis.helpers.http import FailureReason, provider_error
+from metis.helpers.http import FailureReason
 from metis.helpers.mcp import failure_reason
 from metis.modules import integrations
 from metis.modules.integrations import ExternalRef, IntegrationProvider, LocalKind
@@ -226,7 +226,11 @@ async def _write_links(
                     tools, SAVE_ISSUE, _links_args(issue_ids[task.id], blockers), ITEM_LINKS
                 )
                 if attempt > 0:
-                    logger.info("export.links_saved_after_retry", task_id=str(task.id), attempt=attempt)
+                    logger.info(
+                        "export.links_saved_after_retry",
+                        task_id=str(task.id),
+                        attempt=attempt,
+                    )
                 break
             except UpstreamError as exc:
                 reason = failure_reason(exc)
