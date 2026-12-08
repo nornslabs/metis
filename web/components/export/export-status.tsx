@@ -157,19 +157,10 @@ function Failed({ ideaId, view }: { ideaId: string; view: Extract<ExportStatusVi
           ))}
         </ul>
       ) : null}
-      {exporter.error ? <span className="text-meta text-destructive">{exporter.error}</span> : null}
-      <div className="flex flex-wrap gap-1.5">
-        {!linearEnabled ? (
+      {!linearEnabled ? (
+        <div className="flex flex-wrap gap-1.5">
           <Button type="button" size="sm" disabled>
             Coming soon
-          </Button>
-        ) : view.reconnect ? (
-          <Link href={settingsHref} className={LINK_CLASS}>
-            Reconnect Linear
-          </Link>
-        ) : (
-          <Button type="button" size="sm" disabled={exporter.pending} onClick={exporter.start}>
-            Retry export
           </Button>
           {view.projectUrl ? <ProjectLink url={view.projectUrl} /> : null}
         </div>
@@ -197,7 +188,6 @@ function Failed({ ideaId, view }: { ideaId: string; view: Extract<ExportStatusVi
                 Cancel run and retry
               </>
             )}
-          </Button>
           </Button>
           {view.projectUrl ? <ProjectLink url={view.projectUrl} /> : null}
         </div>
