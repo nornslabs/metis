@@ -102,6 +102,7 @@ async def provider(client: httpx.AsyncClient, exa: FakeExaMcp) -> AsyncIterator[
 def production_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("LOG_JSON", "true")
+    monkeypatch.setenv("WEB_BASE_URL", "https://metis.example.com")
     get_settings.cache_clear()
     yield
     monkeypatch.undo()
