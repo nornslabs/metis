@@ -289,6 +289,37 @@ def _adapt_args(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
     return adapted
 
 
+_ARG_ALIASES: dict[str, tuple[str, ...]] = {
+    "team": ("teamId",),
+    "project": ("projectId",),
+    "projectMilestone": ("milestone", "milestoneId", "projectMilestoneId"),
+    "parentId": ("parent",),
+    "labels": ("labelIds",),
+    "addTeams": ("teams", "teamIds"),
+}
+
+
+def _adapt_args(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
+    """Map Linear argument names to what the loaded MCP tool's JSON schema declares."""
+    if not isinstance(schema, dict):
+        return arguments
+    props = schema.get("properties")
+    if not isinstance(props, dict) or not props:
+        return arguments
+    strict = schema.get("additionalProperties") is False
+    adapted: dict[str, Any] = {}
+    for key, value in arguments.items():
+        if key in props:
+            adapted[key] = value
+            continue
+        alias = next((alt for alt in _ARG_ALIASES.get(key, ()) if alt in props), None)
+        if alias is not None:
+            adapted[alias] = value
+        elif not strict:
+            adapted[key] = value
+    return adapted
+
+
 async def call_tool(
     tools: dict[str, BaseTool], tool_name: str, arguments: dict[str, Any], item: str
 ) -> str:
