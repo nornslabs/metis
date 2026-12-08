@@ -11,6 +11,7 @@ import { useCancelRun } from "@/lib/api/mutations/use-cancel-run";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useIdeaExport } from "@/lib/api/queries/use-export-summaries";
 import { useRuns } from "@/lib/api/queries/use-runs";
+import { useFlags } from "@/lib/api/queries/use-flags";
 import { exportStatusView, progressLine, progressPercent, type ExportStatusView } from "@/lib/export/status";
 import { useLiveExport } from "@/lib/export/live-export";
 import { isActiveStatus } from "@/lib/events/reducer";
@@ -80,6 +81,7 @@ function Failed({ ideaId, view }: { ideaId: string; view: Extract<ExportStatusVi
   const exporter = useStartExport(ideaId);
   const cancelRun = useCancelRun();
   const runs = useRuns(ideaId);
+  const { linearEnabled } = useFlags();
   const pathname = usePathname();
   const search = useSearchParams();
   const settingsHref = withSettingsTab(pathname, new URLSearchParams(search), "integrations");
@@ -155,7 +157,14 @@ function Failed({ ideaId, view }: { ideaId: string; view: Extract<ExportStatusVi
           ))}
         </ul>
       ) : null}
-      {isAlreadyRunning && activeRun ? (
+      {!linearEnabled ? (
+        <div className="flex flex-wrap gap-1.5">
+          <Button type="button" size="sm" disabled>
+            Coming soon
+          </Button>
+          {view.projectUrl ? <ProjectLink url={view.projectUrl} /> : null}
+        </div>
+      ) : isAlreadyRunning && activeRun ? (
         <div className="flex flex-wrap gap-1.5 items-center">
           <span className="text-meta flex items-center gap-1">
             <Loader2 size={12} className="animate-spin" aria-hidden="true" />
@@ -179,6 +188,7 @@ function Failed({ ideaId, view }: { ideaId: string; view: Extract<ExportStatusVi
                 Cancel run and retry
               </>
             )}
+          </Button>
           </Button>
           {view.projectUrl ? <ProjectLink url={view.projectUrl} /> : null}
         </div>

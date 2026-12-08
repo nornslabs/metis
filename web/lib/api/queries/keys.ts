@@ -5,6 +5,7 @@ export const queryKeys = {
   currentWorkspace: (workspaceId: string | null) =>
     ["workspaces", "current", workspaceId] as const,
   settings: (workspaceId: string | null) => ["settings", workspaceId] as const,
+  flags: (workspaceId: string | null) => ["flags", workspaceId] as const,
   /** Prefix of every idea query (list, ideas, runs), for invalidation after a write. */
   allIdeas: () => ["ideas"] as const,
   ideas: (workspaceId: string | null, q = "", filter = "all") =>

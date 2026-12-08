@@ -113,57 +113,6 @@ class TestSettingsValidation:
                 llm_call_timeout_seconds=5,
             )
 
-    @staticmethod
-    def _flag_settings(**overrides: object) -> Settings:
-        base: dict[str, object] = {
-            "database_url": "postgresql+asyncpg://test:test@localhost:5432/test",
-            "redis_url": "redis://localhost:6379/0",
-            "encryption_master_key": get_valid_secret(),
-        }
-        return Settings(**{**base, **overrides})  # type: ignore[arg-type]
-
-    def test_feature_flags_default_to_the_static_provider(self) -> None:
-        settings = self._flag_settings()
-
-        assert settings.feature_flag_provider == "static"
-        assert settings.flagsmith_environment_key is None
-        assert settings.flagsmith_api_url == AppSettings.DEFAULT_FLAGSMITH_API_URL
-
-    def test_flagsmith_without_an_environment_key_is_refused(self) -> None:
-        with pytest.raises(ValidationError, match="flagsmith_environment_key"):
-            self._flag_settings(feature_flag_provider="flagsmith")
-
-    def test_an_unknown_feature_flag_provider_is_refused(self) -> None:
-        with pytest.raises(ValidationError):
-            self._flag_settings(feature_flag_provider="launchdarkly")
-
-    def test_the_flagsmith_environment_key_is_redacted_in_repr(self) -> None:
-        settings = self._flag_settings(
-            feature_flag_provider="flagsmith", flagsmith_environment_key="ser.super-secret"
-        )
-
-        assert "ser.super-secret" not in repr(settings)
-
-    @pytest.mark.parametrize(
-        ("app_env", "url", "accepted"),
-        [
-            ("development", "http://localhost:8000/api/v1/", True),
-            ("development", "http://flagsmith.example.com/api/v1/", False),
-            ("staging", "http://localhost:8000/api/v1/", False),
-            ("staging", "https://flags.example.com/api/v1/", True),
-        ],
-    )
-    def test_flagsmith_api_url_must_be_https_outside_local_development(
-        self, app_env: str, url: str, accepted: bool
-    ) -> None:
-        if accepted:
-            assert (
-                self._flag_settings(app_env=app_env, flagsmith_api_url=url).flagsmith_api_url == url
-            )
-            return
-        with pytest.raises(ValidationError, match="flagsmith_api_url"):
-            self._flag_settings(app_env=app_env, flagsmith_api_url=url)
-
     def test_run_recovery_defaults(self) -> None:
         settings = Settings(
             database_url="postgresql+asyncpg://test:test@localhost:5432/test",
@@ -198,6 +147,7 @@ class TestSettingsValidation:
         with pytest.raises(ValidationError) as exc_info:
             Settings(
                 app_env="production",
+                web_base_url="https://metis.example.com",
                 database_url="postgresql+asyncpg://test:test@localhost:5432/test",
                 redis_url="redis://localhost:6379/0",
                 encryption_master_key=get_valid_secret(),
@@ -220,6 +170,7 @@ class TestSettingsValidation:
         """Production with log_json=True should succeed."""
         settings = Settings(
             app_env="production",
+            web_base_url="https://metis.example.com",
             log_json=True,
             database_url="postgresql+asyncpg://test:test@localhost:5432/test",
             redis_url="redis://localhost:6379/0",
@@ -534,7 +485,12 @@ class TestSessionSettings:
     def test_cookie_secure_defaults_to_not_development(
         self, app_env: str, override: bool | None, expected: bool
     ) -> None:
-        settings = self._settings(app_env=app_env, cookie_secure=override)
+        extra = (
+            {}
+            if app_env == "development"
+            else {"web_base_url": "https://app.metis.test"}
+        )
+        settings = self._settings(app_env=app_env, cookie_secure=override, **extra)
 
         assert settings.secure_cookies is expected
 
@@ -554,12 +510,11 @@ class TestGoogleSettings:
             "redis_url": "redis://localhost",
             "encryption_master_key": get_valid_secret(),
             "log_json": True,
+            "web_base_url": "https://metis.example.com",
         }
         return Settings(**{**base, **overrides})  # type: ignore[arg-type]
 
-    @pytest.mark.parametrize(
-        "missing", ["google_client_id", "google_client_secret", "google_redirect_uri"]
-    )
+    @pytest.mark.parametrize("missing", ["google_client_id", "google_client_secret"])
     def test_google_settings_are_required_outside_development(self, missing: str) -> None:
         with pytest.raises(ValidationError, match=missing):
             self._settings(app_env="staging", **{missing: ""})
@@ -574,7 +529,7 @@ class TestGoogleSettings:
 
         assert settings.google_configured is False
 
-    def test_google_is_configured_when_all_three_are_set(self) -> None:
+    def test_google_is_configured_when_id_secret_and_redirect_are_set(self) -> None:
         settings = self._settings(
             app_env="production",
             google_client_id="id.apps.googleusercontent.com",
@@ -591,6 +546,36 @@ class TestGoogleSettings:
         assert "shh-google" not in str(settings.model_dump())
         assert settings.google_client_secret is not None
         assert settings.google_client_secret.get_secret_value() == "shh-google"
+
+    def test_google_callback_is_derived_from_the_web_base_url(self) -> None:
+        settings = self._settings(web_base_url="https://metis.example.com/", google_redirect_uri="")
+
+        assert settings.google_callback_url == "https://metis.example.com/v1/auth/google/callback"
+
+    def test_an_explicit_google_redirect_uri_wins(self) -> None:
+        settings = self._settings(google_redirect_uri="https://api.metis.app/cb")
+
+        assert settings.google_callback_url == "https://api.metis.app/cb"
+
+    def test_public_base_url_is_an_alias_of_web_base_url(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("WEB_BASE_URL", raising=False)
+        monkeypatch.setenv("PUBLIC_BASE_URL", "https://metis.example.com")
+
+        settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+        assert settings.web_base_url == "https://metis.example.com"
+
+    @pytest.mark.parametrize("url", ["http://localhost:3000", "http://127.0.0.1:3000"])
+    def test_a_local_web_base_url_is_rejected_outside_development(self, url: str) -> None:
+        with pytest.raises(ValidationError, match="web_base_url"):
+            self._settings(app_env="staging", web_base_url=url)
+
+    def test_a_local_web_base_url_is_allowed_in_development(self) -> None:
+        settings = self._settings(app_env="development", web_base_url="http://localhost:3000")
+
+        assert settings.web_base_url == "http://localhost:3000"
 
 
 class TestLlmPrices:

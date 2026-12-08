@@ -1,0 +1,33 @@
+# Version control
+.git/
+
+# Python
+**/.venv/
+**/__pycache__/
+**/*.py[cod]
+**/.mypy_cache/
+**/.pytest_cache/
+**/.ruff_cache/
+server/tests/
+server/dist/
+
+# Node / Next.js
+**/node_modules/
+**/.next/
+**/*.tsbuildinfo
+web/coverage/
+web/**/*.test.ts
+web/**/*.spec.ts
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+
+# Misc / IDE / OS
+.DS_Store
+**/*.log
+.serena/
+.vscode/
+.idea/
+**/*.swp

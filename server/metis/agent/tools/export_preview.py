@@ -12,6 +12,11 @@ from collections.abc import Collection
 from typing import Literal
 from uuid import UUID
 
+from metis.agent.tools.export_issue import brief_room
+from metis.agent.tools.export_project import (
+    hld_title,
+)
+from metis.agent.tools.issue_brief import fit_brief
 from metis.helpers.dto import FrozenModel
 from metis.modules.planning import Plan, Task
 
@@ -26,7 +31,16 @@ class ExportTeam(FrozenModel):
 
 
 class PreviewProject(FrozenModel):
+    """``name`` is the name the project gets: the saved one, else the one suggested name."""
+
     name: str
+    action: Action
+
+
+class PreviewHld(FrozenModel):
+    """The HLD document the export saves in Linear (only for an idea that has an HLD)."""
+
+    title: str
     action: Action
 
 
@@ -42,10 +56,22 @@ class PreviewMilestones(FrozenModel):
     items: tuple[PreviewMilestone, ...]
 
 
+class PreviewIssue(FrozenModel):
+    """One issue as Linear will show it (before the footer): its title and the brief, fitted the
+    same way the export fits it."""
+
+    title: str
+    description: str
+    component: str | None = None
+
+
 class PreviewIssues(FrozenModel):
+    """``items`` is empty in records saved before issue briefs existed."""
+
     total: int
     create: int
     update: int
+    items: tuple[PreviewIssue, ...] = ()
 
 
 class PreviewLabel(FrozenModel):
@@ -67,6 +93,7 @@ class ExportPreview(FrozenModel):
     team: ExportTeam
     plan_version: int
     project: PreviewProject
+    hld: PreviewHld | None = None
     milestones: PreviewMilestones
     issues: PreviewIssues
     blocked_by_links: int
@@ -84,15 +111,18 @@ class ExportPreview(FrozenModel):
 def build_export_preview(
     *,
     team: ExportTeam,
-    idea_title: str,
+    project_name: str,
     plan: Plan,
     project_exists: bool,
     phase_refs: Collection[UUID],
     task_refs: Collection[UUID],
     linear_labels: Collection[str] | None,
+    hld_exists: bool | None = None,
 ) -> ExportPreview:
-    """The preview for ``plan``. ``phase_refs`` and ``task_refs`` are the local ids that
-    already have a Linear item; ``linear_labels`` is ``None`` when it could not be read."""
+    """The preview for ``plan``; ``project_name`` is the name the project gets (already chosen:
+    the saved one, else the suggestion). ``phase_refs`` and ``task_refs`` are the local ids that
+    already have a Linear item; ``linear_labels`` is ``None`` when it could not be read.
+    ``hld_exists`` is ``None`` when the idea has no HLD, else whether its Linear document exists."""
     milestones = tuple(
         PreviewMilestone(name=phase.name, action=_action(phase.id in phase_refs))
         for phase in plan.phases
@@ -103,7 +133,10 @@ def build_export_preview(
     return ExportPreview(
         team=team,
         plan_version=plan.version,
-        project=PreviewProject(name=idea_title, action=_action(project_exists)),
+        project=PreviewProject(name=project_name, action=_action(project_exists)),
+        hld=None
+        if hld_exists is None
+        else PreviewHld(title=hld_title(project_name), action=_action(hld_exists)),
         milestones=PreviewMilestones(
             total=len(milestones),
             create=len(milestones) - updated_milestones,
@@ -111,11 +144,32 @@ def build_export_preview(
             items=milestones,
         ),
         issues=PreviewIssues(
-            total=len(tasks), create=len(tasks) - updated_issues, update=updated_issues
+            total=len(tasks),
+            create=len(tasks) - updated_issues,
+            update=updated_issues,
+            items=tuple(
+                PreviewIssue(
+                    title=task.title,
+                    description=fit_brief(
+                        task.description,
+                        brief_room(design_chars=None if hld_exists is None else 0),
+                    ),
+                    component=task.component if hld_exists is not None else None,
+                )
+                for task in tasks
+            ),
         ),
         blocked_by_links=sum(len(task.blocked_by) for task in tasks),
         labels=_labels(tasks, linear_labels),
     )
+
+
+def with_project_name(preview: ExportPreview, name: str) -> ExportPreview:
+    """``preview`` with the name the user approved."""
+    update: dict[str, object] = {"project": preview.project.model_copy(update={"name": name})}
+    if preview.hld is not None:
+        update["hld"] = preview.hld.model_copy(update={"title": hld_title(name)})
+    return preview.model_copy(update=update)
 
 
 def _action(exists: bool) -> Action:

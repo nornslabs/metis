@@ -311,8 +311,12 @@ async def test_running_a_finished_export_again_writes_nothing_and_no_second_even
 
     assert update["export_state"] == "approved"
     assert update["pending_approval"] is None
+    assert update["stage"] == "exported"
     assert len(linear.tool_calls) == calls
     assert await outbox_count(engine, run, "ExportFinished") == 1
+    assert len(
+        [e for e in await events_of(redis, run) if e.type is RunEventType.EXPORT_FINISHED]
+    ) == 1
     assert [j["status"] for j in await export_jobs(engine, run)] == ["succeeded"]
 
 
@@ -425,7 +429,10 @@ async def test_no_event_carries_a_token_or_the_task_text(
 ) -> None:
     run = await _export(engine, app_sessions, ctx, linear)
 
-    dump = " ".join(str(e.data) for e in await events_of(redis, run))
+    # The approval preview (an interrupt) shows the briefs the user is about to export; no other
+    # event may carry them.
+    events = [e for e in await events_of(redis, run) if e.type is not RunEventType.INTERRUPT]
+    dump = " ".join(str(e.data) for e in events)
 
     for token in linear.mcp_tokens_seen:
         assert token is None or token not in dump

@@ -1,8 +1,5 @@
 # Metis
-
-[![CI](https://github.com/heimdallabs/metis/actions/workflows/ci.yml/badge.svg)](https://github.com/heimdallabs/metis/actions/workflows/ci.yml)
-
-Metis is an agentic planning application.
+Metis is an agentic planning application that turns a raw idea into a researched, scored, and buildable plan—conducting an adaptive interview, researching competitors and market facts, scoring against a fixed rubric, and generating a spec, HLD, and Linear-ready phases and tasks.
 
 ## Structure
 
@@ -11,94 +8,41 @@ Metis is an agentic planning application.
 
 ## Prerequisites
 
-- [uv](https://docs.astral.sh/uv/) for Python package management.
-- [Node.js](https://nodejs.org/) and `npm` for the frontend.
-- [Docker](https://www.docker.com/) for local infra (Postgres, Redis).
+- [Docker](https://www.docker.com/) and Docker Compose (recommended—no local Python, Node.js, Postgres, or Redis setup required).
+- [uv](https://docs.astral.sh/uv/) (optional, only needed to run tests or scoring evals locally).
 
-## Development
+## Running with Docker (Recommended)
 
-### One command: the full stack
+Use Docker Compose to run the full stack instead of setting up services locally.
 
-`docker compose up` builds and runs every service: Postgres (pgvector),
-Redis, the API, the Arq worker, the scheduler, and the web app.
+1. Create your environment file and set `ENCRYPTION_MASTER_KEY` (and customize database passwords if desired):
 
-```bash
-docker compose up --build
-```
+   ```bash
+   cp .env.example .env
+   ```
 
-- API: `http://localhost:8000`
-- Web: `http://localhost:3000`
-- Postgres: `localhost:5432`
-- Redis: `localhost:6379`
+   You can generate a key with:
 
-A one-shot `migrate` service runs `alembic upgrade head` before the API
-starts, so the schema is always current.
+   ```bash
+   python -c "import secrets, base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+   ```
 
-Create `.env` first (`cp .env.example .env`) and fill in `AUTH_JWT_SECRET` and
-`ENCRYPTION_MASTER_KEY`. Without them, `docker compose up` stops before any
-container starts and names the missing variable. Everything else has a compose
-default (Postgres `postgres`/`postgres`, `AUTH_JWT_AUDIENCE=metis`).
+2. Build and start all services (Postgres with `pgvector`, Redis, database migrations, API, Arq workers, scheduler, and web app):
 
-#### Database Role
+   ```bash
+   docker compose up --build
+   ```
 
-PostgreSQL requires a non-superuser role for Row-Level Security (RLS) to work
-correctly. In production, `metis_app` is the dedicated role with only the
-permissions needed for the application to function. RLS policies prevent
-this role from reading or modifying other workspaces' data, even if a bug
-in the application logic attempts to bypass the workspace filter.
+   - Web: `http://localhost:3000`
+   - API: `http://localhost:8000`
 
-Migration `0004_app_role` creates `metis_app` (`NOSUPERUSER NOBYPASSRLS`) with
-DML on the `core` and `identity` schemas, plus default privileges for tables
-added there later. When `APP_DB_PASSWORD` is set while migrating, the role can
-log in with that password. In compose, `migrate` runs as the owner role and
-every other service connects as `metis_app`, so RLS applies to real requests.
-A migration that adds a new schema must grant `metis_app` on it.
+   To stop and remove volumes:
 
-Running the API outside compose with `DATABASE_URL` as `postgres` still works,
-but **superusers bypass RLS** even when it is forced. The RLS and API tests
-switch to a non-superuser role with `SET LOCAL ROLE` (see Tests). A local
-database migrated before `0004` with no `APP_DB_PASSWORD` has a `NOLOGIN`
-role; run `ALTER ROLE metis_app LOGIN PASSWORD '...'` once to use it.
+   ```bash
+   docker compose down -v
+   ```
 
-Tenant tables get isolation from one call in their migration:
-`SELECT enable_tenant_rls('<schema>.<table>'::regclass)`. It enables and forces
-RLS and adds a `tenant_isolation` policy on
-`workspace_id = app.workspace_id`. Set the workspace per transaction with
-`SELECT set_config('app.workspace_id', '<uuid>', true)`. When it is not set,
-the table returns no rows.
-
-If your local database was migrated before SHIP-262, reset it so the fixed
-helper is installed: `uv run alembic downgrade base && uv run alembic upgrade head`.
-
-To create the production role manually:
-
-```sql
-CREATE ROLE metis_app WITH LOGIN PASSWORD 'your-secure-password';
-GRANT CONNECT ON DATABASE metis TO metis_app;
-GRANT USAGE ON SCHEMA identity, ideas, research, scoring, planning,
-    integrations, memory, notifications, core TO metis_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA
-    identity, ideas, research, scoring, planning, integrations, memory,
-    notifications, core TO metis_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA identity, ideas, research, scoring,
-    planning, integrations, memory, notifications, core GRANT SELECT,
-    INSERT, UPDATE, DELETE ON TABLES TO metis_app;
-```
-
-To tear it down:
-
-```bash
-docker compose down -v
-```
-
-### Server
-
-```bash
-cd server
-uv sync
-# Set up .env from .env.example
-uv run uvicorn metis.entrypoints.api:app --reload
-```
+## Tests & Evals
 
 ### Tests
 
@@ -107,32 +51,47 @@ cd server
 uv run pytest
 ```
 
-Database and Redis tests need a migrated Postgres and a Redis. They read
-`TEST_DATABASE_URL` (default
-`postgresql+asyncpg://postgres:postgres@localhost:5432/metis`) and
-`TEST_REDIS_URL` (default `redis://localhost:6379/15`), and skip only when
-those are unreachable. Run `uv run alembic upgrade head` against the test
-database first. The RLS and identity tests create `NOLOGIN` non-superuser
-roles (`metis_rls_test`, `metis_identity_test`) and query as them, because
-superusers bypass RLS.
+Database and Redis tests use `TEST_DATABASE_URL` (default `postgresql+asyncpg://postgres:postgres@localhost:5432/metis`) and `TEST_REDIS_URL` (default `redis://localhost:6379/15`), and skip when those services are unreachable. Run `uv run alembic upgrade head` against the test database first.
 
-### Scoring evals
+### Scoring Evals
 
-A fixed set of ideas the real Scorer scores, to catch regressions when a prompt or model changes.
+Run the scoring evaluation suite against a fixed set of ideas to catch regressions when prompts or models change:
 
 ```bash
 cd server
 uv run python -m evals.run_scoring
 ```
 
-See [`server/evals/README.md`](server/evals/README.md) for the model settings, how to read the
-results and how to add a case. CI runs a recorded-model check of the harness on pull requests and
-a real-model run on demand (`.github/workflows/evals.yml`).
+See [`server/evals/README.md`](server/evals/README.md) for configuration, interpreting results, and adding cases.
 
-### Web
+## Feature Flags & Kill Switches
 
-```bash
-cd web
-npm install
-npm run dev
-```
+Metis reads feature flags, **kill switches**, and JSON remote config from `FF_<KEY>` environment variables via `StaticProvider` (see [`.env.example`](.env.example)). Restart your stack (`docker compose up`) after updating `.env`.
+
+### A. Kill Switches (Boolean Flags)
+
+All kill switches default to `true` when unset. Set `FF_<KEY>=false` to disable a capability across workspaces:
+
+| Env Var | Scope |
+| --- | --- |
+| `FF_LLM_ENABLED` | Master LLM kill switch (blocks runs and key validation) |
+| `FF_LLM_OPENAI_ENABLED` | OpenAI (`api.openai.com`) kill switch |
+| `FF_LLM_ANTHROPIC_ENABLED` | Anthropic (`api.anthropic.com`) kill switch |
+| `FF_LLM_GOOGLE_ENABLED` | Google Gemini (`generativelanguage.googleapis.com`) kill switch |
+| `FF_LLM_LOCAL_ENABLED` | Local LLM (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`) kill switch |
+| `FF_EXA_ENABLED` | Exa web research tools |
+| `FF_SARVAM_ENABLED` | Sarvam speech-to-text |
+| `FF_LINEAR_ENABLED` | Linear MCP tools, OAuth, exports, and runtime flags endpoint |
+| `FF_NOTION_ENABLED` | Notion MCP tools |
+
+### B. JSON Remote Config (String/JSON Flags)
+
+Set `FF_<KEY>` to a JSON string to configure runtime defaults (all default to `{}` when unset):
+
+| Env Var | Example JSON Value | Purpose |
+| --- | --- | --- |
+| `FF_MODEL_ROUTING` | `{"free": "gpt-4o-mini", "default": "gpt-4o"}` | Maps `tier`, `"default"`, or `"fallback"` keys to model IDs |
+| `FF_RATE_LIMITS` | `{"free": {"requests_per_minute": 5}, "default": {"requests_per_minute": 0}}` | Per-tier RPM limit (`0` = unlimited) |
+| `FF_CAPABILITIES` | `{"voice_input": true}` | Workspace capabilities JSON object returned by the settings API |
+| `FF_RUN_BUDGET_USD` | `{"value": 1.5}` | Overrides workspace `run_budget_usd` |
+| `FF_MAX_STEPS` | `{"value": 25}` | Overrides workspace `max_steps` |

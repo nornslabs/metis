@@ -8,6 +8,8 @@ describe("linearItemState", () => {
   });
 
   test.each([
+    [{ hasPlan: true, linear: "connected", runActive: false, linearEnabled: false }, "Coming soon"],
+    [{ hasPlan: false, linear: "not_connected", runActive: false, linearEnabled: false }, "Coming soon"],
     [{ hasPlan: false, linear: "connected", runActive: false }, "after the plan"],
     [{ hasPlan: true, linear: "not_connected", runActive: false }, "Connect Linear in Settings"],
     [{ hasPlan: true, linear: "expired", runActive: false }, "Reconnect Linear in Settings"],

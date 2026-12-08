@@ -13,7 +13,6 @@ from metis.agent.tools.export_project import (
     milestone_description,
     milestone_name,
     project_description,
-    project_name,
     spec_summary,
 )
 
@@ -55,8 +54,8 @@ def test_the_project_description_leaves_out_the_score_when_there_is_none() -> No
 
 
 def test_long_text_is_cut_to_the_limits_with_an_ellipsis() -> None:
-    assert len(project_name("x" * 1000)) == MAX_NAME_CHARS
-    assert project_name("x" * 1000).endswith("…")
+    assert len(milestone_name(0, "x" * 1000)) == MAX_NAME_CHARS
+    assert milestone_name(0, "x" * 1000).endswith("…")
     assert len(milestone_description("g" * 9000, "e")) <= MAX_DESCRIPTION_CHARS
     assert len(spec_summary("word " * 1000)) <= MAX_SPEC_SUMMARY_CHARS
 

@@ -1,4 +1,4 @@
-"""Feature flag adapters: ``StaticProvider`` (env vars) and the factory that picks a provider."""
+"""Feature flag adapter: ``StaticProvider`` (env vars) and the factory."""
 
 from __future__ import annotations
 
@@ -13,13 +13,17 @@ from metis.core.ports import FeatureFlagProvider
 def build_feature_flag_provider(
     settings: Settings, environ: Mapping[str, str] | None = None
 ) -> FeatureFlagProvider:
-    """The provider for ``settings.feature_flag_provider``.
-
-    ``static`` reads ``FF_*`` from ``environ`` (the process environment by default).
-    """
-    if settings.feature_flag_provider == "static":
-        return StaticProvider(os.environ if environ is None else environ)
-    raise ValueError("Flagsmith provider is not available yet")
+    """Return ``StaticProvider`` reading ``FF_*`` from ``environ`` (process env by default)."""
+    del settings
+    return StaticProvider(os.environ if environ is None else environ)
 
 
-__all__ = ["StaticProvider", "build_feature_flag_provider"]
+async def close_feature_flag_providers() -> None:
+    """No-op shutdown hook kept for entrypoint lifecycle symmetry."""
+
+
+__all__ = [
+    "StaticProvider",
+    "build_feature_flag_provider",
+    "close_feature_flag_providers",
+]

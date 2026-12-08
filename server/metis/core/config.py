@@ -6,10 +6,10 @@ variables (optionally via a ``.env`` file) and validated by pydantic-settings.
 
 from base64 import urlsafe_b64decode
 from functools import lru_cache
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Self
 from urllib.parse import urlparse
 
-from pydantic import BeforeValidator, Field, SecretStr, model_validator
+from pydantic import AliasChoices, BeforeValidator, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from metis.helpers.pricing import ModelPrice
@@ -25,10 +25,11 @@ class AppSettings:
     DEFAULT_SESSION_TTL_DAYS = 30
     DEFAULT_SESSION_IDLE_DAYS = 7
     VERSION = "0.1.0"
-    DEFAULT_FLAGSMITH_API_URL = "https://edge.api.flagsmith.com/api/v1/"
 
 
-_GOOGLE_FIELDS = ("google_client_id", "google_client_secret", "google_redirect_uri")
+_GOOGLE_FIELDS = ("google_client_id", "google_client_secret")
+GOOGLE_CALLBACK_PATH = "/v1/auth/google/callback"
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 # Plain-string secrets masked by ``Settings.__repr__``; ``SecretStr`` fields mask themselves.
 SECRET_FIELDS = frozenset({"encryption_master_key"})
 
@@ -46,6 +47,8 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
         frozen=True,
+        # A validation error must never echo the raw inputs (they hold secrets).
+        hide_input_in_errors=True,
     )
 
     # App settings
@@ -103,7 +106,7 @@ class Settings(BaseSettings):
 
     web_base_url: str = Field(
         default="http://localhost:3000",
-        validation_alias="WEB_BASE_URL",
+        validation_alias=AliasChoices("WEB_BASE_URL", "PUBLIC_BASE_URL"),
     )
 
     # Session cookie settings
@@ -147,6 +150,18 @@ class Settings(BaseSettings):
         default=240.0, ge=10, validation_alias="LLM_LONG_CALL_TIMEOUT_SECONDS"
     )
 
+    # Most tokens a gate judge call may write (reasoning included). The verdict is one word and
+    # a short reason; without a cap a reasoning model writes thousands of tokens per call.
+    gate_judge_max_output_tokens: int = Field(
+        default=2048, ge=64, validation_alias="GATE_JUDGE_MAX_OUTPUT_TOKENS"
+    )
+
+    # Most judge calls a run's gates may make (retries count); past it the judge is skipped
+    # and an item that passed its code checks goes through.
+    gate_judge_max_calls_per_run: int = Field(
+        default=20, ge=0, validation_alias="GATE_JUDGE_MAX_CALLS_PER_RUN"
+    )
+
     # Optional LLM prices, model id -> USD per million tokens (JSON). A model without
     # an entry has no cost recorded; there is no built-in price list.
     llm_prices: dict[str, ModelPrice] = Field(default_factory=dict, validation_alias="LLM_PRICES")
@@ -154,17 +169,6 @@ class Settings(BaseSettings):
     # 1536-dimension vectors (the competitor KB column); otherwise lookup falls back to names.
     llm_embedding_model: str = Field(
         default="text-embedding-3-small", min_length=1, validation_alias="LLM_EMBEDDING_MODEL"
-    )
-
-    # Feature flags: ``static`` reads ``FF_*`` env vars; ``flagsmith`` needs its environment key.
-    feature_flag_provider: Literal["static", "flagsmith"] = Field(
-        default="static", validation_alias="FEATURE_FLAG_PROVIDER"
-    )
-    flagsmith_environment_key: Annotated[SecretStr | None, BeforeValidator(strip_to_none)] = Field(
-        default=None, validation_alias="FLAGSMITH_ENVIRONMENT_KEY"
-    )
-    flagsmith_api_url: str = Field(
-        default=AppSettings.DEFAULT_FLAGSMITH_API_URL, validation_alias="FLAGSMITH_API_URL"
     )
 
     # Observability settings (optional)
@@ -208,17 +212,6 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def validate_feature_flags(self) -> Self:
-        """Flagsmith needs its environment key; its API URL must be https."""
-        if self.feature_flag_provider == "flagsmith" and self.flagsmith_environment_key is None:
-            raise ValueError("flagsmith_environment_key is required when using flagsmith")
-        url = urlparse(self.flagsmith_api_url)
-        local_http = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1")
-        if url.scheme != "https" and not (local_http and self.is_development):
-            raise ValueError("flagsmith_api_url must be https (http://localhost in development)")
-        return self
-
-    @model_validator(mode="after")
     def validate_security_and_environment(self) -> Self:
         """Validate security constraints and environment-specific settings."""
         # Validate encryption master key decodes to 32 bytes
@@ -241,6 +234,11 @@ class Settings(BaseSettings):
             for name in _GOOGLE_FIELDS:
                 if getattr(self, name) is None:
                     raise ValueError(f"{name} is required outside development")
+            if urlparse(self.web_base_url).hostname in _LOCAL_HOSTS:
+                raise ValueError(
+                    "web_base_url must be the public URL outside development "
+                    "(set WEB_BASE_URL or PUBLIC_BASE_URL)"
+                )
 
         if self.session_idle_days > self.session_ttl_days:
             raise ValueError("session_idle_days must not exceed session_ttl_days")
@@ -260,8 +258,13 @@ class Settings(BaseSettings):
         return self.app_env == AppSettings.DEFAULT_APP_ENV
 
     @property
+    def google_callback_url(self) -> str:
+        """Google redirect URI: ``GOOGLE_REDIRECT_URI``, else ``WEB_BASE_URL`` + callback path."""
+        return self.google_redirect_uri or self.web_base_url.rstrip("/") + GOOGLE_CALLBACK_PATH
+
+    @property
     def google_configured(self) -> bool:
-        """Whether Google sign-in has a client id, secret and redirect URI."""
+        """Whether Google sign-in has a client id and secret (the redirect URI is derived)."""
         return all(getattr(self, name) is not None for name in _GOOGLE_FIELDS)
 
     @property

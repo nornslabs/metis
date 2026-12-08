@@ -28,16 +28,12 @@ from metis.modules.auth.providers.google import GoogleProvider
 @lru_cache
 def _google_from_settings() -> GoogleProvider | None:
     settings = get_settings()
-    if (
-        settings.google_client_id is None
-        or settings.google_client_secret is None
-        or settings.google_redirect_uri is None
-    ):
+    if settings.google_client_id is None or settings.google_client_secret is None:
         return None
     return GoogleProvider(
         client_id=settings.google_client_id,
         client_secret=settings.google_client_secret.get_secret_value(),
-        redirect_uri=settings.google_redirect_uri,
+        redirect_uri=settings.google_callback_url,
         client_factory=make_provider_client,
     )
 

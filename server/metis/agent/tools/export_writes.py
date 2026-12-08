@@ -20,11 +20,13 @@ from uuid import UUID
 from langchain_core.tools import BaseTool
 
 from metis.agent.tools.export_project import (
+    MAX_PROJECT_NAME_CHARS,
     ProjectScore,
+    cut,
+    hld_title,
     milestone_description,
     milestone_name,
     project_description,
-    project_name,
 )
 from metis.agent.tools.mcp import McpRunContext
 from metis.core.errors import UpstreamError
@@ -38,8 +40,10 @@ from metis.modules.planning import Phase, Plan
 
 SAVE_PROJECT = "save_project"
 SAVE_MILESTONE = "save_milestone"
+SAVE_DOCUMENT = "save_document"
 ITEM_PROJECT = "project"
 ITEM_MILESTONE = "milestone"
+ITEM_HLD = "hld"
 _PROVIDER = IntegrationProvider.LINEAR
 # Retry config for rate-limited requests
 _MAX_RETRIES = 3
@@ -59,6 +63,15 @@ class ProjectSource:
     score: ProjectScore | None
     plan: Plan
     team_id: str
+
+
+@dataclass(frozen=True)
+class HldSource:
+    """The HLD the export saves as a Linear Document: the idea it belongs to (the document is
+    kept per idea, so a regenerated HLD updates the same document) and its markdown."""
+
+    idea_id: UUID
+    content_md: str
 
 
 @dataclass
@@ -144,6 +157,39 @@ async def write_project_and_milestones(
     return ProjectWrite(project, milestone_ids)
 
 
+async def write_hld_document(
+    context: McpRunContext,
+    tools: dict[str, BaseTool],
+    hld: HldSource,
+    project: SavedItem,
+    project_name: str,
+    tally: ExportTally,
+    done: int,
+    total: int,
+) -> SavedItem:
+    """Create or update the HLD's Linear Document on the project. The ref is committed right
+    after the call, so a retry updates the same document and never creates a second one."""
+    async with context.open_session(context.workspace_id) as session:
+        existing = (
+            await integrations.list_external_refs(
+                session, context.workspace_id, _PROVIDER, LocalKind.HLD, [hld.idea_id]
+            )
+        ).get(hld.idea_id)
+    title = hld_title(project_name)
+    saved = await save_item(
+        context,
+        tools,
+        SAVE_DOCUMENT,
+        _document_args(project, title, hld.content_md, existing),
+        LocalKind.HLD,
+        hld.idea_id,
+    )
+    tally.record(action_of(existing))
+    await publish_progress(context, ITEM_HLD, title, action_of(existing), done, total)
+    logger.info("export.hld_saved", action=action_of(existing))
+    return saved
+
+
 async def _refs(
     context: McpRunContext, source: ProjectSource
 ) -> dict[LocalKind, dict[UUID, ExternalRef]]:
@@ -212,6 +258,37 @@ async def save_item(
     raise last_exc
 
 
+_ARG_ALIASES: dict[str, tuple[str, ...]] = {
+    "team": ("teamId",),
+    "project": ("projectId",),
+    "projectMilestone": ("milestone", "milestoneId", "projectMilestoneId"),
+    "parentId": ("parent",),
+    "labels": ("labelIds",),
+    "addTeams": ("teams", "teamIds"),
+}
+
+
+def _adapt_args(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
+    """Map Linear argument names to what the loaded MCP tool's JSON schema declares."""
+    if not isinstance(schema, dict):
+        return arguments
+    props = schema.get("properties")
+    if not isinstance(props, dict) or not props:
+        return arguments
+    strict = schema.get("additionalProperties") is False
+    adapted: dict[str, Any] = {}
+    for key, value in arguments.items():
+        if key in props:
+            adapted[key] = value
+            continue
+        alias = next((alt for alt in _ARG_ALIASES.get(key, ()) if alt in props), None)
+        if alias is not None:
+            adapted[alias] = value
+        elif not strict:
+            adapted[key] = value
+    return adapted
+
+
 async def call_tool(
     tools: dict[str, BaseTool], tool_name: str, arguments: dict[str, Any], item: str
 ) -> str:
@@ -220,8 +297,9 @@ async def call_tool(
     tool = tools.get(tool_name)
     if tool is None:
         raise provider_error(_PROVIDER.value, FailureReason.BAD_RESPONSE)
+    payload = _adapt_args(arguments, tool.args_schema)
     try:
-        return str(await tool.ainvoke(arguments))
+        return str(await tool.ainvoke(payload))
     except Exception as exc:
         logger.warning("export.write_failed", item=item, reason=failure_reason(exc).value)
         raise
@@ -253,7 +331,7 @@ def action_of(existing: ExternalRef | None) -> str:
 
 def _project_args(source: ProjectSource, existing: ExternalRef | None) -> dict[str, Any]:
     arguments: dict[str, Any] = {
-        "name": project_name(source.title),
+        "name": cut(source.title, MAX_PROJECT_NAME_CHARS),
         "description": project_description(
             url=source.url,
             spec_text=source.spec_text,
@@ -286,6 +364,30 @@ def _milestone_args(
     return arguments
 
 
+def _document_args(
+    project: SavedItem, title: str, content_md: str, existing: ExternalRef | None
+) -> dict[str, Any]:
+    arguments: dict[str, Any] = {
+        "title": title,
+        "content": content_md,
+        "project": project.external_id,
+    }
+    if existing is not None:
+        arguments["id"] = existing.external_id
+    return arguments
+
+
+_ENTITY_KEYS = (
+    "document",
+    "project",
+    "milestone",
+    "projectMilestone",
+    "issue",
+    "label",
+    "issueLabel",
+)
+
+
 def parse_saved_item(text: str) -> SavedItem:
     """The id and url in a save tool's answer; an answer with no id is a provider failure."""
     try:
@@ -295,20 +397,32 @@ def parse_saved_item(text: str) -> SavedItem:
     entry = _entry(data)
     external_id = entry.get("id") if entry is not None else None
     if not isinstance(external_id, str) or not external_id:
-        raise provider_error(_PROVIDER.value, FailureReason.BAD_RESPONSE)
+        status = data.get("status") if isinstance(data, dict) else None
+        raw_message = (data.get("message") or data.get("error")) if isinstance(data, dict) else None
+        logger.warning(
+            "export.bad_response",
+            is_json=data is not None,
+            status=status,
+            error_message=str(raw_message)[:200] if raw_message else None,
+            detail=text[:200] if data is None else sorted(data) if isinstance(data, dict) else None,
+        )
+        reason = FailureReason.UNAUTHORIZED if status in (401, 403) else FailureReason.BAD_RESPONSE
+        raise provider_error(_PROVIDER.value, reason)
     url = entry.get("url") if entry is not None else None
     return SavedItem(external_id, url if isinstance(url, str) and url else None)
 
 
 def _entry(data: Any) -> dict[str, Any] | None:
-    """The object holding ``id``: the answer itself, or the one nested under ``project`` or
-    ``milestone``."""
+    """The object holding ``id``: the answer itself, or the one nested under a Linear entity key."""
     if not isinstance(data, dict):
         return None
-    if "id" in data:
+    if isinstance(data.get("id"), str) and data["id"]:
         return data
-    for key in (ITEM_PROJECT, ITEM_MILESTONE):
+    for key in _ENTITY_KEYS:
         nested = data.get(key)
-        if isinstance(nested, dict):
+        if isinstance(nested, dict) and isinstance(nested.get("id"), str) and nested["id"]:
             return nested
+    for value in data.values():
+        if isinstance(value, dict) and isinstance(value.get("id"), str) and value["id"]:
+            return value
     return None

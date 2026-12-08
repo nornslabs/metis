@@ -161,6 +161,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Flags
+         * @description Return runtime kill-switch state for the active workspace.
+         */
+        get: operations["get_flags_v1_flags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -1112,6 +1132,8 @@ export interface components {
          * @description A task patch made on plan ``version``.
          */
         EditTaskBody: {
+            /** Component */
+            component?: string | null;
             /** Description */
             description?: string | null;
             /** Estimate */
@@ -1147,6 +1169,8 @@ export interface components {
         ExportApprovalResume: {
             /** Approved */
             approved: boolean;
+            /** Project Name */
+            project_name?: string | null;
         };
         /**
          * ExportFailedItem
@@ -1207,6 +1231,16 @@ export interface components {
             /** Items */
             items: components["schemas"]["ExportSummary"][];
         };
+        /**
+         * FlagsResponse
+         * @description Runtime kill-switch flags evaluated for the current workspace.
+         */
+        FlagsResponse: {
+            /** Linear Enabled */
+            linear_enabled: boolean;
+            /** Llm Enabled */
+            llm_enabled: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1235,6 +1269,8 @@ export interface components {
              */
             id: string;
             kind: components["schemas"]["IdeaKind"] | null;
+            /** Project Name */
+            project_name?: string | null;
             /** Raw Text */
             raw_text: string;
             stage: components["schemas"]["Stage"];
@@ -1959,11 +1995,46 @@ export interface components {
             run_id: string | null;
         };
         /**
+         * SpecHld
+         * @description The HLD written for one spec version. ``stale`` is true when the idea's latest spec text
+         *     differs from the text this HLD was written for (it is not stored).
+         */
+        SpecHld: {
+            /** Build Language */
+            build_language: string;
+            /** Content Md */
+            content_md: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Idea Id
+             * Format: uuid
+             */
+            idea_id: string;
+            /** Spec Version Number */
+            spec_version_number: number;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /**
          * SpecOverview
-         * @description The latest version and the confirmed one (each ``None`` while there is none).
+         * @description The latest version and the confirmed one (each ``None`` while there is none), and the
+         *     newest HLD (``None`` for a non-software idea or before one was written).
          */
         SpecOverview: {
             confirmed: components["schemas"]["SpecVersion"] | null;
+            hld?: components["schemas"]["SpecHld"] | null;
             latest: components["schemas"]["SpecVersion"] | null;
         };
         /**
@@ -2118,6 +2189,8 @@ export interface components {
         Task: {
             /** Blocked By */
             blocked_by: string[];
+            /** Component */
+            component?: string | null;
             /** Description */
             description: string;
             /** Estimate */
@@ -2232,6 +2305,10 @@ export interface components {
          * @description Run limits; ``version`` 0 means defaults that were never saved.
          */
         WorkspaceSettingsView: {
+            /** Capabilities */
+            capabilities?: {
+                [key: string]: unknown;
+            };
             /** Linear Team Id */
             linear_team_id?: string | null;
             /** Max Steps */
@@ -2429,6 +2506,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportSummaryList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_flags_v1_flags_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Workspace-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagsResponse"];
                 };
             };
             /** @description Validation Error */
